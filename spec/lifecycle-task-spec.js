@@ -235,6 +235,7 @@ describe("Tasks task generation and shutdown", () => {
     it("keeps refusing graceful unload when an exclusive compiler tree cannot be verified", async () => {
       provider.getExclusiveOutput = () => path.join(__dirname, "unverified-shutdown-output");
       const release = jasmine.createSpy("retire output lease");
+      provider.retireExecution = jasmine.createSpy("clean compiler temporary files");
       spyOn(require("../lib/output-lease"), "acquireOutputLocks").and.resolveTo({ release });
       const job = run();
       await started(job);
@@ -248,6 +249,7 @@ describe("Tasks task generation and shutdown", () => {
 
       await expectAsync(retirement).toBeRejectedWithError(/taskkill 128/);
       expect(release).toHaveBeenCalledOnceWith(job.terminationError);
+      expect(provider.retireExecution).not.toHaveBeenCalled();
       unload.abort();
       const retry = new AbortController();
       await expectAsync(manager.prepareToUnloadWindow(retry.signal)).toBeRejectedWithError(

@@ -22,9 +22,13 @@ type ProviderFilter = { providerId?: string };
 type DocumentFilter = ProviderFilter & { filePath?: string };
 type ArtifactTarget = { providerId: string; filePath: string };
 type ObservationMode = "write" | "content";
-type OutputLock = string | { path: string; mode: "exclusive" | "shared" };
+type OutputLock =
+  | string
+  | { path: string; mode: "exclusive" | "shared" }
+  | { scope: "profile"; mode?: "exclusive" | "shared"; path?: string };
 
 interface TaskService {
+  readonly supportsExecutionRetirement?: boolean;
   registerProvider(provider: TaskProvider): Disposable;
   resolve(providerId: string, filePath: string): string | null;
   run(request: JobRequest): Job | null;
@@ -88,7 +92,7 @@ interface TaskProvider {
   getExclusiveOutput?(filePath: string): string | null;
   getOutputLocks?(filePath: string, signal: AbortSignal): OutputLock[] | Promise<OutputLock[]>;
   getCommandOutputLocks?(plan: TaskPlan, signal: AbortSignal): OutputLock[] | Promise<OutputLock[]>;
-  getDiagnosticPaths?(filePath: string): string[];
+  getDiagnosticPaths?(filePath: string, plan: TaskPlan): string[];
   observationMode?: ObservationMode;
   prepare?(
     request: { filePath: string; reason: string; execution?: Readonly<TaskExecution> },
@@ -108,6 +112,13 @@ interface TaskProvider {
     },
     signal: AbortSignal,
   ): TaskResult | Promise<TaskResult>;
+  retireExecution?(request: {
+    job: Job;
+    filePath: string;
+    reason: string;
+    execution: Readonly<TaskExecution> | null;
+    plan: TaskPlan | null;
+  }): void | Promise<void>;
 }
 
 interface TaskPlan {
@@ -253,7 +264,11 @@ Providers can describe a single execution through `describeExecution`. This call
 
 Providers that overwrite shared output can return its absolute path or filename stem from `getExclusiveOutput`. The job exposes the physical path of this stem as `exclusiveOutputPath`. Providers can also use `getOutputLocks` to reserve additional absolute paths, including directories. An exclusive reservation blocks all other reservations of the same path. A shared reservation blocks exclusive reservations while allowing other shared reservations. Tasks resolves links and acquires reservations in a consistent order across windows of the same profile.
 
-Tasks reserves outputs before preparation and holds them until the compiler tree and any running preparation or result-collection callbacks finish. A stopped job can report cancellation while its output reservations are still held. Provider callbacks must settle only after their writes are done. A provider can implement `getCommandOutputLocks` to recognize configured project commands that call the same compiler and return the same reservations. File operations such as cleaning can call `withOutputLocks` with the same paths. A caller's abort signal, Tasks teardown or a window unload attempt cancels a waiting reservation. The callback runs with the reservations held and owns any cancellation of its own work after acquisition.
+Tasks reserves each artifact declared by `describeExecution` at its physical path. Extra paths and directory reservations can be declared through `outputLocks`. Every reservation shares a profile lock by default. A provider or manual operation can request `{ scope: "profile" }` to take the profile lock exclusively when it cannot identify its outputs before writing. A profile-scope descriptor may include a `path` for older backends that only understand path reservations. The separate `artifactScope` field controls activity reporting to artifact viewers.
+
+Tasks holds reservations until the compiler tree and any running preparation, result-collection, or retirement callbacks finish. A stopped job can report cancellation while its output reservations are still held. Provider callbacks must settle only after their writes are done. `retireExecution` runs before release after the writes are confirmed stopped, including on cancellation after acquisition. Backends that support it advertise `supportsExecutionRetirement`. Providers can use it to remove per-execution temporary files. Providers should declare all potentially written paths before launch, even when result collection later refines artifact metadata.
+
+A provider can implement `getCommandOutputLocks` to recognize configured project commands that call the same compiler and return the same reservations. File operations such as cleaning can call `withOutputLocks` with the same paths. A caller's abort signal, Tasks teardown or a window unload attempt cancels a waiting reservation. The callback runs with the reservations held and owns any cancellation of its own work after acquisition.
 
 The task log records the trigger, compiler and renderer PIDs, source, working directory, timestamps and any declared output location. Set `traceProcess` in the plan to record these details in the task log and developer console for any task. A provider whose compiler reports metadata at launch can request `captureOutputPrefix`. Tasks passes the first 16,384 characters from standard output as `stdoutPrefix` to result collection, independently of the retained log tail.
 
