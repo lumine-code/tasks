@@ -217,6 +217,115 @@ describe("Exclusive task output", () => {
     await job.completion;
   });
 
+  it("reserves the same declared PDF across different providers without additional locks", async () => {
+    const pdf = `${sharedOutput}.pdf`;
+    provider.describeExecution = () => ({
+      cmd: "compiler",
+      cwd: __dirname,
+      artifacts: [{ path: path.basename(pdf), kind: "pdf" }],
+    });
+    const secondPrepare = jasmine.createSpy("prepare other producer");
+    second.registerProvider({
+      ...provider,
+      id: "other-producer",
+      prepare: secondPrepare,
+      describeExecution: () => ({
+        cmd: "compiler",
+        artifacts: [{ path: pdf, kind: "pdf" }],
+      }),
+    });
+    const owner = run(first, firstSource);
+    await started(owner);
+    const contender = second.run({ providerId: "other-producer", filePath: secondSource });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(secondPrepare).not.toHaveBeenCalled();
+    owner.process.emit("close", 0, null);
+    await owner.completion;
+    await started(contender);
+    contender.process.emit("close", 0, null);
+    await contender.completion;
+  });
+
+  it("blocks known artifact writers and manual operations behind an unknown-output writer", async () => {
+    const pdf = `${sharedOutput}.pdf`;
+    provider.describeExecution = ({ filePath }) =>
+      filePath === firstSource
+        ? { cmd: "compiler", outputLocks: [{ scope: "profile" }], artifactScope: "profile" }
+        : { cmd: "compiler", artifacts: [{ path: pdf, kind: "pdf" }] };
+    const unknown = run(first, firstSource);
+    await started(unknown);
+    const known = run(second, secondSource);
+    const cleanup = jasmine.createSpy("clean a different reserved output");
+    const operation = second.withOutputLocks([`${sharedOutput}-other.pdf`], cleanup);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(known.process).toBeUndefined();
+    expect(cleanup).not.toHaveBeenCalled();
+    unknown.process.emit("close", 0, null);
+    await unknown.completion;
+    await started(known);
+    await operation;
+    expect(cleanup).toHaveBeenCalled();
+    known.process.emit("close", 0, null);
+    await known.completion;
+  });
+
+  it("retains reservations until execution cleanup has finished after cancellation", async () => {
+    const { promise: entered, resolve: enter } = Promise.withResolvers();
+    const { promise: cleanup, resolve: finishCleanup } = Promise.withResolvers();
+    const plan = {
+      cmd: "compiler",
+      outputLocks: [sharedOutput],
+      reportPath: `${sharedOutput}.json`,
+    };
+    provider.describeExecution = () => plan;
+    const diagnosticPaths = (provider.getDiagnosticPaths = jasmine.createSpy("diagnostic paths"));
+    provider.retireExecution = ({ filePath, execution, plan }) => {
+      if (filePath !== firstSource) return;
+      expect(execution.reportPath).toBe(`${sharedOutput}.json`);
+      expect(plan.cmd).toBe("compiler");
+      enter();
+      return cleanup;
+    };
+    const owner = run(first, firstSource);
+    await started(owner);
+    expect(diagnosticPaths).toHaveBeenCalledWith(firstSource, owner.plan);
+    owner.stop();
+    expect((await owner.completion).state).toBe("cancelled");
+    await entered;
+    const contender = run(second, secondSource);
+    const unload = new AbortController();
+    let drained = false;
+    const retirement = first.prepareToUnloadWindow(unload.signal).then(() => (drained = true));
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(contender.process).toBeUndefined();
+      expect(drained).toBeFalse();
+    } finally {
+      finishCleanup();
+      await retirement;
+      unload.abort();
+    }
+    await started(contender);
+    contender.process.emit("close", 0, null);
+    await contender.completion;
+  });
+
+  it("publishes successful completion after execution cleanup settles", async () => {
+    const { promise: entered, resolve: enter } = Promise.withResolvers();
+    const { promise: cleanup, resolve: finishCleanup } = Promise.withResolvers();
+    provider.retireExecution = () => {
+      enter();
+      return cleanup;
+    };
+    const job = run(first, firstSource);
+    await started(job);
+    job.process.emit("close", 0, null);
+    await entered;
+    expect(job.state).toBe("collecting");
+    finishCleanup();
+    expect((await job.completion).state).toBe("passed");
+  });
+
   it("passes the compiler header to collection after the retained output has rolled over", async () => {
     lumine.config.set("tasks.maxOutputCharacters", 1024);
     try {
