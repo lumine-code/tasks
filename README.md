@@ -110,11 +110,25 @@ Create `.lumine/tasks.json` in a project root or any nested project directory. E
 }
 ```
 
-Add relative file names or paths, such as `tasks.json` or `.config/tasks.yaml`, to `tasks.additionalConfigFiles` to discover more files alongside the default. Entries match complete path suffixes recursively within the open roots; globs, absolute paths and parent traversal are not accepted. Explicit YAML and YML files accept the same shape. All matching files are merged; no format overrides another. Tasks support `name`, `cmd`, string `args`, relative `cwd`, string `env` values, `shell`, `commandName`, `errorMatch`, and `observationMode` (`"write"` by default, or `"content"`). A `commandName` must be a unique, unreserved name in the `tasks:` namespace.
+Add relative file names or paths, such as `tasks.json` or `.config/tasks.yaml`, to `tasks.additionalConfigFiles` to discover more files alongside the default. Entries match complete path suffixes recursively within the open roots; globs, absolute paths and parent traversal are not accepted. Explicit YAML and YML files accept the same shape. All matching files are merged; no format overrides another. Tasks support `name`, `cmd`, string `args`, relative `cwd`, string `env` values, `shell`, `commandName`, `errorMatch`, `artifacts`, `outputLocks`, and `observationMode` (`"write"` by default, or `"content"`). A `commandName` must be a unique, unreserved name in the `tasks:` namespace.
 
 For `.lumine/tasks.json`, the default working directory is the directory containing `.lumine`; relative `cwd` values resolve from that directory too. For example, `packages/compiler/.lumine/tasks.json` runs from `packages/compiler`. Additional configuration files use their containing directory as the working-directory base. `{PROJECT_PATH}` names the owning workspace root; `{CONFIG_PATH}` is the full configuration path and `{CONFIG_DIRECTORY}` remains its physical containing directory, including `.lumine` for the default file.
 
-The placeholders `{PROJECT_PATH}`, `{CONFIG_PATH}`, `{CONFIG_DIRECTORY}`, `{FILE_ACTIVE}`, `{FILE_ACTIVE_PATH}`, `{FILE_ACTIVE_NAME}`, `{SELECTION}`, `{ROW}`, and `{COLUMN}` are expanded immediately before a run. Selection text is read only when a target uses `{SELECTION}`; a selection exceeding the runtime string limit rejects that expansion instead of truncating it.
+The placeholders `{PROJECT_PATH}`, `{CONFIG_PATH}`, `{CONFIG_DIRECTORY}`, `{FILE_ACTIVE}`, `{FILE_ACTIVE_PATH}`, `{FILE_ACTIVE_NAME}`, `{SELECTION}`, `{ROW}`, and `{COLUMN}` are expanded immediately before a run. When a PDF has a known source, the file placeholders use that source even if its editor is closed. Selection text is read only when a target uses `{SELECTION}`; a selection exceeding the runtime string limit rejects that expansion instead of truncating it.
+
+Declare files a project task publishes with `artifacts` and paths it needs to reserve with `outputLocks`. Artifact paths are reserved exclusively while the task writes them. An output lock can be a path string or an object with `path` and `mode`. The default mode is `exclusive`. Use `shared` when the task can work alongside other shared users of that path. Paths in both fields accept the same placeholders as command arguments, and relative paths resolve from the expanded task working directory.
+
+```json
+{
+  "name": "Publish report",
+  "cmd": "node",
+  "args": ["scripts/render.js"],
+  "artifacts": [{ "path": "out/report.pdf", "kind": "pdf" }],
+  "outputLocks": ["out/dependencies.json", { "path": "templates", "mode": "shared" }]
+}
+```
+
+An output lock of `{ "scope": "profile" }` reserves all managed outputs for the profile when the task cannot know its destinations before launch. It waits for other reservations, blocks new writers that use reservations, and suspends PDF reloads until it retires. Use exact paths when possible so independent tasks can run at the same time. Compiler integrations can add their own reservations to either form of configured task.
 
 Tasks with the same name in different configuration files remain distinct. Editing command arguments or reordering differently named tasks preserves their identity and association with earlier executions. Removing a task prevents new runs without interrupting a process already using its captured configuration; retained output remains available in execution history.
 

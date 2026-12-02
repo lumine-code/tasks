@@ -427,6 +427,74 @@ describe("tasks configuration loader", () => {
     );
   });
 
+  it("expands output paths from the command cwd in nested task configurations", async () => {
+    writeConfig("component", {
+      cmd: "node",
+      cwd: "{CONFIG_DIRECTORY}/../out",
+      artifacts: [
+        { path: "{FILE_ACTIVE_NAME}.pdf", kind: "pdf" },
+        { path: "{PROJECT_PATH}/summary.json", kind: "json" },
+      ],
+      outputLocks: [
+        "cache.db",
+        { path: "{FILE_ACTIVE_PATH}/template", mode: "shared" },
+        { scope: "profile" },
+      ],
+    });
+    const [target] = await loadConfigTargets(directory);
+    const source = path.join(directory, "source", "annual report.txt");
+    const editor = {
+      getPath: () => source,
+      getCursorBufferPosition: () => ({ row: 0, column: 0 }),
+    };
+    const plan = expandTarget(target, { editor, projectPath: directory });
+    const cwd = path.join(directory, "component", "out");
+    expect(plan.cwd).toBe(cwd);
+    expect(plan.artifacts).toEqual([
+      { path: path.join(cwd, "annual report.txt.pdf"), kind: "pdf" },
+      { path: path.join(directory, "summary.json"), kind: "json" },
+    ]);
+    expect(plan.outputLocks).toEqual([
+      path.join(cwd, "cache.db"),
+      { path: path.join(directory, "source", "template"), mode: "shared" },
+      { scope: "profile", mode: "exclusive" },
+    ]);
+    expect(target.artifacts[0].path).toBe("{FILE_ACTIVE_NAME}.pdf");
+  });
+
+  it("rejects invalid output declarations and empty path expansions", () => {
+    for (const artifacts of [
+      null,
+      {},
+      ["report.pdf"],
+      [{ path: "" }],
+      [{ path: "\0", kind: "pdf" }],
+    ]) {
+      expect(() =>
+        normalizeTarget({ cmd: "node", artifacts }, directory, "tasks.json"),
+      ).toThrowError(TypeError, /tasks\.json: artifacts/);
+    }
+    for (const outputLocks of [
+      null,
+      "report.pdf",
+      [false],
+      [{ path: " " }],
+      [{ path: "report.pdf", mode: "invalid" }],
+      [{ scope: "directory" }],
+      [{ scope: "profile", path: "report.pdf" }],
+    ]) {
+      expect(() =>
+        normalizeTarget({ cmd: "node", outputLocks }, directory, "tasks.json"),
+      ).toThrowError(TypeError, /tasks\.json: outputLocks/);
+    }
+    const target = normalizeTarget(
+      { cmd: "node", outputLocks: ["{FILE_ACTIVE}"] },
+      directory,
+      "tasks.json",
+    );
+    expect(() => expandTarget(target, {})).toThrowError(TypeError, /tasks\.json: outputLocks\[0\]/);
+  });
+
   it("defaults each task to file writes and preserves an explicit content observation mode", () => {
     const targets = targetsFromDocument(
       [

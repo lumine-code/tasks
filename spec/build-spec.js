@@ -238,6 +238,107 @@ describe("Tasks workspace integration", () => {
     await watch.completion;
   });
 
+  it("serializes custom commands writing a shared artifact while a separate output can proceed", async () => {
+    const cwd = path.join(directory, "out");
+    fs.mkdirSync(cwd);
+    const pdf = path.join(cwd, "report.pdf");
+    const release = path.join(cwd, "release");
+    await configure([
+      {
+        name: "Render",
+        cmd: "node",
+        args: [
+          "-e",
+          [
+            "const fs = require('node:fs');",
+            "fs.appendFileSync('report.pdf', 'render started\\n');",
+            "const wait = setInterval(() => {",
+            "if (!fs.existsSync('release')) return;",
+            "fs.appendFileSync('report.pdf', 'render finished\\n');",
+            "clearInterval(wait);",
+            "}, 20);",
+          ].join(" "),
+        ],
+        cwd: "out",
+        artifacts: [{ path: "report.pdf", kind: "pdf" }],
+      },
+      {
+        ...target("Append", "appended"),
+        args: ["-e", "require('node:fs').appendFileSync('report.pdf', 'append finished\\n')"],
+        cwd: "out",
+        outputLocks: ["report.pdf"],
+      },
+      {
+        ...target("Independent", "ready"),
+        cwd: "out",
+        outputLocks: ["other.pdf"],
+      },
+    ]);
+    const first = await main.runTarget(main.targets[0]);
+    await window.conditionPromise(() => fs.existsSync(pdf), "the first writer to start");
+    expect(first.artifacts).toEqual([
+      { path: pdf, kind: "pdf", sourcePath: path.join(directory, ".lumine", "tasks.json") },
+    ]);
+    expect(first.plan.artifactScope).toBeUndefined();
+    const second = await main.runTarget(main.targets[1]);
+    const independent = await main.runTarget(main.targets[2]);
+    try {
+      expect((await independent.completion).state).toBe("passed");
+      expect(second.state).toBe("preparing");
+      expect(fs.readFileSync(pdf, "utf8")).toBe("render started\n");
+    } finally {
+      fs.writeFileSync(release, "");
+    }
+    expect((await first.completion).state).toBe("passed");
+    expect((await second.completion).state).toBe("passed");
+    expect(fs.readFileSync(pdf, "utf8")).toBe("render started\nrender finished\nappend finished\n");
+    expect(main.manager.getArtifactTarget(pdf)).toBeNull();
+  });
+
+  it("keeps compiler reservations and limits activity to the configured artifacts when possible", async () => {
+    const pdf = path.join(directory, "report.pdf");
+    const compilerClaim = path.join(directory, "compiler-cache");
+    const configClaim = path.join(directory, "config-cache");
+    const providerId = "compiler-reservations";
+    const registration = main.manager.registerProvider({
+      id: providerId,
+      name: "Compiler",
+      supports: () => false,
+      prepare: () => ({ cmd: "node" }),
+      getCommandOutputLocks: ({ name }) =>
+        name === "Unknown compiler output" ? [{ scope: "profile" }] : [compilerClaim],
+    });
+    try {
+      const owner = { providerId, filePath: editor.getPath() };
+      main.manager.associateArtifact(owner, pdf);
+      const declaration = {
+        artifacts: [{ path: "report.pdf", kind: "pdf" }],
+        outputLocks: ["config-cache"],
+      };
+      await configure([
+        { ...target("Exact artifacts", "ok"), ...declaration },
+        { ...target("Unknown compiler output", "ok"), ...declaration },
+        {
+          ...target("Unknown custom output", "ok"),
+          ...declaration,
+          outputLocks: [{ scope: "profile" }],
+        },
+      ]);
+      const exact = await main.runTarget(main.targets[0]);
+      expect((await exact.completion).state).toBe("passed");
+      expect(exact.plan.outputLocks).toEqual([configClaim, compilerClaim]);
+      expect(exact.plan.artifactScope).toBeUndefined();
+      expect(main.manager.getArtifactTarget(pdf)).toEqual(owner);
+      for (const output of main.targets.slice(1)) {
+        const job = await main.runTarget(output);
+        expect((await job.completion).state).toBe("passed");
+        expect(job.plan.artifactScope).toBe("profile");
+      }
+    } finally {
+      registration.dispose();
+    }
+  });
+
   it("keeps the first request's substitutions when a duplicate arrives before preparation", async () => {
     await configure([
       {

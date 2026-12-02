@@ -48,6 +48,42 @@ describe("Exclusive task output", () => {
   const started = (job) =>
     window.conditionPromise(() => Boolean(job.process), "the compiler fixture to start");
 
+  it("snapshots execution parameters and keeps the accepted request when a duplicate arrives", async () => {
+    const parameters = { args: ["initial"] };
+    provider.describeExecution = ({ parameters: invocation }) => ({
+      cmd: "compiler",
+      args: invocation.args,
+      outputLocks: [sharedOutput],
+    });
+    const request = { providerId: "compiler", filePath: firstSource };
+    const job = first.run({ ...request, parameters });
+    parameters.args[0] = "mutated";
+    expect(first.run({ ...request, parameters: { args: ["duplicate"] } })).toBe(job);
+    await started(job);
+    expect(job.plan.args).toEqual(["initial"]);
+    expect(prepare.calls.first().args[0].parameters).toEqual({ args: ["initial"] });
+    job.process.emit("close", 0, null);
+    await job.completion;
+  });
+
+  it("resolves a prospective PDF through a junction whose destination does not exist yet", async () => {
+    const directory = fs.realpathSync.native(
+      fs.mkdtempSync(path.join(os.tmpdir(), "tasks-dangling-")),
+    );
+    const missing = path.join(directory, "not-created");
+    const alias = path.join(directory, "alias");
+    fs.symlinkSync(missing, alias, "junction");
+    try {
+      const { physicalPath } = require("../lib/output-lease");
+      expect(await physicalPath(path.join(alias, "result.pdf"))).toBe(
+        path.join(missing, "result.pdf"),
+      );
+    } finally {
+      fs.unlinkSync(alias);
+      fs.rmdirSync(directory);
+    }
+  });
+
   it("holds the same output through collection across distinct managers and sources", async () => {
     let finishCollecting;
     provider.collectResult = () => new Promise((resolve) => (finishCollecting = resolve));
