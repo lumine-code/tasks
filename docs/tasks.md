@@ -17,7 +17,13 @@ Consumers declare `tasks` in `consumedServices` at `^1.0.0`. Tool packages regis
 
 ```ts
 type JobState = "preparing" | "running" | "collecting" | "passed" | "failed" | "cancelled";
-type JobRequest = { providerId: string; filePath: string; reason?: string; resolved?: boolean };
+type JobRequest = {
+  providerId: string;
+  filePath: string;
+  reason?: string;
+  resolved?: boolean;
+  parameters?: unknown;
+};
 type ProviderFilter = { providerId?: string };
 type DocumentFilter = ProviderFilter & { filePath?: string };
 type ArtifactTarget = { providerId: string; filePath: string };
@@ -29,6 +35,7 @@ type OutputLock =
 
 interface TaskService {
   readonly supportsExecutionRetirement?: boolean;
+  readonly supportsExecutionParameters?: boolean;
   registerProvider(provider: TaskProvider): Disposable;
   resolve(providerId: string, filePath: string): string | null;
   run(request: JobRequest): Job | null;
@@ -86,7 +93,7 @@ interface TaskProvider {
   supports(filePath: string): boolean;
   resolve?(filePath: string): string;
   describeExecution?(
-    request: { filePath: string; reason: string },
+    request: { filePath: string; reason: string; parameters?: unknown },
     signal: AbortSignal,
   ): TaskExecution | Promise<TaskExecution>;
   getExclusiveOutput?(filePath: string): string | null;
@@ -95,7 +102,12 @@ interface TaskProvider {
   getDiagnosticPaths?(filePath: string, plan: TaskPlan): string[];
   observationMode?: ObservationMode;
   prepare?(
-    request: { filePath: string; reason: string; execution?: Readonly<TaskExecution> },
+    request: {
+      filePath: string;
+      reason: string;
+      execution?: Readonly<TaskExecution>;
+      parameters?: unknown;
+    },
     signal: AbortSignal,
   ): Partial<TaskPlan> | null | Promise<Partial<TaskPlan> | null>;
   collectResult?(
@@ -260,6 +272,8 @@ Requests always name a provider and source path; the service never substitutes t
 
 When a caller already holds a source resolved for a given provider, `resolved: true` lets it submit that path to `run` or enable its observation without applying the provider resolver again. Disabling an observation uses its stored canonical path.
 
+Backends advertising `supportsExecutionParameters` accept optional structured-cloneable `parameters` on a run request. Tasks snapshots these provider-specific invocation settings before publishing the job and forwards the snapshot to execution description and preparation. An active duplicate retains the original invocation.
+
 Providers can describe a single execution through `describeExecution`. This callback snapshots the exact command and its resource claims before Tasks waits for the reservations. It can inspect configuration and inputs and must leave the output files alone. Tasks passes the snapshot to `prepare` once the reservations are held. Preparation can save sources and capture diagnostics or refine artifact metadata. The executable, its arguments, working directory and environment used to launch it come from the snapshot. Providers without this callback continue to declare the command from `prepare` and use the separate reservation hooks.
 
 Providers that overwrite shared output can return its absolute path or filename stem from `getExclusiveOutput`. The job exposes the physical path of this stem as `exclusiveOutputPath`. Providers can also use `getOutputLocks` to reserve additional absolute paths, including directories. An exclusive reservation blocks all other reservations of the same path. A shared reservation blocks exclusive reservations while allowing other shared reservations. Tasks resolves links and acquires reservations in a consistent order across windows of the same profile.
@@ -305,6 +319,8 @@ Configured target identity uses the configuration path, target name and occurren
 Each call that starts a new execution creates a distinct `Job.id`, even when several runs share the same `targetId`. Execution history displays one row for every retained job from its initial `preparing` state onward. Its details refer to that exact job. Available targets that have never run remain catalog entries for selection. Catalog entries are snapshots; consumers preserve target selection by ID rather than holding a target object across updates.
 
 Configured tasks are merged from every `.lumine/tasks.json` found recursively under the open workspace roots. `tasks.additionalConfigFiles` adds relative file names or path suffixes without replacing the default. Matching files have independent identities and no precedence by format; duplicate paths under overlapping roots are loaded once using the most specific root. Discovery follows the editor's crawl exclusions and skips dependency directories, version-control metadata and symlinks. JSON documents use a `tasks` array, and explicitly configured YAML or YML files use the same shape. For the default file, omitted and relative working directories resolve from the parent of `.lumine`; additional files use their containing directory. `{CONFIG_PATH}` and `{CONFIG_DIRECTORY}` still name the physical file and its directory, while `{PROJECT_PATH}` names its workspace root. Configuration file changes, additional-file setting changes and explicit refreshes reload discovery; source-focus changes reuse the cached catalog.
+
+A configured task can declare its generated files in `artifacts` and extra reservations in `outputLocks`. Tasks expands path placeholders against the command's context, resolves relative paths from its working directory, and merges explicit reservations with any recognized compiler claims. Declared artifacts publish writer activity at their physical paths. A configured task has a configuration file as its source and leaves document build-source associations intact. An exclusive profile reservation lets a writer with unknown destinations defer reads across the profile.
 
 A configured target removed from discovery becomes unavailable for new requests. Its running process keeps its captured plan, and its temporary provider is retired after active work finishes. Retained runs remain inspectable in execution history. This differs from explicit disposal of an external provider registration, which cancels that provider's work as described below.
 

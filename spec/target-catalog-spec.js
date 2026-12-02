@@ -111,6 +111,61 @@ describe("Tasks target catalog and task identity", () => {
     );
   }
 
+  for (const binding of ["verified view", "shared artifact index"]) {
+    it(`uses the ${binding} for an artifact alias with its source editor closed`, async () => {
+      const source = path.join(roots[1], "manual.txt");
+      const other = path.join(roots[1], "unrelated.txt");
+      fs.writeFileSync(source, "This is the actual source.\n");
+      fs.writeFileSync(other, "An unrelated candidate.\n");
+      const pdf = path.join(roots[1], "rendered.pdf");
+      const alias = path.join(directory, "output alias");
+      fs.writeFileSync(pdf, "%PDF-owned fixture\n");
+      fs.symlinkSync(roots[1], alias, process.platform === "win32" ? "junction" : "dir");
+      const artifactPath = path.join(alias, "rendered.pdf");
+      const verified = { providerId: "document", filePath: source };
+      spyOn(lumine.workspace, "getActiveTextEditor").and.returnValue(null);
+      spyOn(lumine.workspace.getCenter(), "getActivePaneItem").and.returnValue({
+        getPath: () => artifactPath,
+        getResolvedBuildTarget: () => (binding === "verified view" ? verified : null),
+      });
+      registerDocumentProvider({ resolve: () => other });
+      if (binding === "shared artifact index") main.manager.associateArtifact(verified, pdf);
+      configure(roots[1], [
+        command("Print active file", "", {
+          args: [
+            "-e",
+            "process.stdout.write(JSON.stringify(process.argv.slice(1)))",
+            "{FILE_ACTIVE}",
+            "{FILE_ACTIVE_PATH}",
+            "{FILE_ACTIVE_NAME}",
+            "{SELECTION}",
+            "{ROW}",
+            "{COLUMN}",
+          ],
+        }),
+      ]);
+      await main.refreshTargets();
+      const documentTarget = main.targets.find((target) => target.providerId === "document");
+      expect(documentTarget?.filePath).toBe(source);
+      expect(documentTarget?.canonicalPath).toBe(source);
+      const documentJob = await main.runTarget(documentTarget);
+      await documentJob.completion;
+      expect(documentJob.stdout).toBe("manual.txt");
+
+      const configured = main.targets.find((target) => target.name === "Print active file");
+      const configuredJob = await main.runTarget(configured);
+      await configuredJob.completion;
+      expect(JSON.parse(configuredJob.stdout)).toEqual([
+        source,
+        roots[1],
+        "manual.txt",
+        "",
+        "",
+        "",
+      ]);
+    });
+  }
+
   it("discovers every project and nested config with its own working directory", async () => {
     const nested = path.join(roots[0], "packages", "engine");
     const task = {
