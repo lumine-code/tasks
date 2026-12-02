@@ -65,6 +65,7 @@ interface TaskProvider {
   name: string;
   supports(filePath: string): boolean;
   resolve?(filePath: string): string;
+  getExclusiveOutput?(filePath: string): string | null;
   getDiagnosticPaths?(filePath: string): string[];
   observationMode?: ObservationMode;
   prepare(
@@ -93,6 +94,7 @@ interface TaskPlan {
   cwd?: string;
   env?: Record<string, string>;
   shell?: boolean;
+  traceProcess?: boolean;
   artifacts?: Artifact[];
 }
 
@@ -155,6 +157,7 @@ interface Job {
   code: number | null;
   signal: string | null;
   error: Error | null;
+  terminationError?: Error;
   outputTruncated: boolean;
   artifacts: Artifact[];
   diagnostics: Diagnostic[];
@@ -213,9 +216,11 @@ async compile(tasks, filePath) {
 
 Requests always name a provider and source path; the service never substitutes the active editor or a project. Different canonical documents may run concurrently. A second request for a running document returns its existing job. A request with `reason: "save"` also schedules one subsequent run, coalescing further saves until the current run finishes.
 
+Providers that overwrite shared output can return its absolute path or filename stem from `getExclusiveOutput`. Tasks acquires an exclusive lease before preparing the job, across windows sharing the same Lumine profile. The lease lasts through result collection and cancellation of the compiler tree. Providers should use the same path for tasks that can write the same files. The task log records the trigger, compiler and renderer PIDs, source, working directory, timestamps and output location for exclusive tasks. Set `traceProcess` in the plan to record the same details in the task log and developer console for any task.
+
 Document commands save the requested source before calling `run` when root discovery depends on its contents. The Tasks target command applies Save Before Running before resolving the source. Provider preparation saves any additional canonical source editor required by the compiler and checks its abort signal after asynchronous saves. This keeps synchronous job identity tied to the actual document root.
 
-Jobs progress through `preparing`, `running` and `collecting`, then reach `passed`, `failed` or `cancelled`. `completion` resolves with the terminal job. `collectResult` runs after the child closes and its streams drain. Providers can flag a nonzero semantic result through `failed` even when the process exits successfully. Async preparation and result collection receive an abort signal; cancelled or retired work cannot publish a later result.
+Jobs progress through `preparing`, `running` and `collecting`, then reach `passed`, `failed` or `cancelled`. `completion` resolves with the terminal job. A cancelled exclusive job has a `terminationError` when Tasks could not verify the compiler tree stopped. In that case the output lease remains held by its renderer, and consumers should leave the files alone. `collectResult` runs after the child closes and its streams drain. Providers can flag a nonzero semantic result through `failed` even when the process exits successfully. Async preparation and result collection receive an abort signal; cancelled or retired work cannot publish a later result.
 
 `TaskResult.actions` contributes operations for that execution's result, shared by the terminal notification and its detail toolbar. Start notifications have no actions. Each action requires a nonempty `id`, a nonempty plain-text `label` and a `run` callback; IDs are unique within one result, and declaration order determines display order. An optional plain-text `description` supplies the detail button's tooltip. Invalid descriptors fail result collection and publish no actions. Providers decide which actions apply to each result and check external resources before contributing them; expected artifacts alone do not prove an output exists.
 

@@ -483,7 +483,12 @@ describe("Shared build tasks", () => {
       cmd: "node",
       args: [
         "-e",
-        "const c=require('node:child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});console.log(c.pid);setInterval(()=>{},1000)",
+        [
+          "const child = require('node:child_process').spawn(process.execPath,",
+          "['-e', 'setInterval(() => {}, 1000)'],",
+          "{ stdio: 'ignore', detached: process.platform === 'win32' });",
+          "console.log(child.pid); setInterval(() => {}, 1000);",
+        ].join(" "),
       ],
     });
     const job = run();
@@ -506,6 +511,7 @@ describe("Shared build tasks", () => {
       expect(alive(descendant)).toBeTrue();
       job.stop();
       await job.completion;
+      if (process.platform === "win32") expect(alive(descendant)).toBeFalse();
       while (alive(descendant) && Date.now() < deadline)
         await new Promise((resolve) => setTimeout(resolve, 10));
       expect(job.state).toBe("cancelled");
@@ -515,6 +521,49 @@ describe("Shared build tasks", () => {
       if (descendant && alive(descendant)) process.kill(descendant, "SIGKILL");
     }
   });
+
+  if (process.platform === "win32") {
+    for (const rootClosesFirst of [true, false]) {
+      it(`waits for the Windows compiler and tree sweep when ${rootClosesFirst ? "the compiler" : "taskkill"} closes first`, async () => {
+        const job = await started();
+        const child = job.process;
+        child.pid = 4321;
+        const sweep = new EventEmitter();
+        spawn.and.returnValue(sweep);
+        job.stop();
+        expect(spawn).toHaveBeenCalledWith("taskkill", ["/pid", "4321", "/T", "/F"], {
+          windowsHide: true,
+          stdio: "ignore",
+        });
+
+        if (rootClosesFirst) child.emit("close", 1, null);
+        else sweep.emit("close", 0, null);
+        await tick();
+        expect(job.state).toBe("running");
+        expect(child.kill).not.toHaveBeenCalled();
+
+        if (rootClosesFirst) sweep.emit("close", 0, null);
+        else child.emit("close", 1, null);
+        expect((await job.completion).state).toBe("cancelled");
+      });
+    }
+
+    it("reports an unverified exclusive compiler tree even when its root has closed", async () => {
+      const job = await started();
+      job.plan.exclusiveOutput = source;
+      const child = job.process;
+      child.pid = 4321;
+      const sweep = new EventEmitter();
+      spawn.and.returnValue(sweep);
+      job.stop();
+      child.emit("close", 0, null);
+      sweep.emit("close", 128, null);
+      await job.completion;
+      expect(job.state).toBe("cancelled");
+      expect(job.terminationError?.message).toContain("taskkill 128");
+      expect(job.log.getText()).toContain("Unable to verify termination");
+    });
+  }
 
   it("closes noninteractive standard input instead of leaving a compiler waiting", async () => {
     spawn.and.callThrough();
