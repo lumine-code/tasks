@@ -4,7 +4,7 @@ const { EventEmitter } = require("node:events");
 const { PassThrough } = require("node:stream");
 
 describe("Tasks task generation and shutdown", () => {
-  let manager, provider, registration, children, spawn;
+  let manager, provider, registration, children, spawn, sweep;
   const source = path.join(__dirname, "lifecycle.source");
   const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -12,13 +12,20 @@ describe("Tasks task generation and shutdown", () => {
     jasmine.useRealClock();
     manager = new (require("../lib/task-manager"))();
     children = [];
-    spawn = spyOn(childProcess, "spawn").and.callFake(() => {
+    sweep = null;
+    spawn = jasmine.createSpy("spawn lifecycle fixture").and.callFake(() => {
       const child = new EventEmitter();
       child.stdout = new PassThrough();
       child.stderr = new PassThrough();
       child.kill = jasmine.createSpy("request termination").and.returnValue(true);
       children.push(child);
       return child;
+    });
+    const nativeSpawn = childProcess.spawn;
+    spyOn(childProcess, "spawn").and.callFake((command, ...args) => {
+      if (command === "fixture") return spawn(command, ...args);
+      if (sweep && command === "taskkill" && args[0]?.[1] === "4321") return sweep;
+      return nativeSpawn(command, ...args);
     });
     provider = {
       id: "lifecycle",
@@ -207,21 +214,40 @@ describe("Tasks task generation and shutdown", () => {
     expect(ready).toBeTrue();
   });
 
+  it("cancels a job still discovering its output reservations during window unload", async () => {
+    const { promise: entered, resolve: enter } = Promise.withResolvers();
+    const { promise: description, resolve: finishDescription } = Promise.withResolvers();
+    provider.describeExecution = () => {
+      enter();
+      return description;
+    };
+    const job = run();
+    await entered;
+    const unload = new AbortController();
+    await manager.prepareToUnloadWindow(unload.signal);
+    expect(job.state).toBe("cancelled");
+    finishDescription({ cmd: "fixture", outputLocks: [path.join(__dirname, "unload-output")] });
+    await tick();
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
   if (process.platform === "win32") {
     it("keeps refusing graceful unload when an exclusive compiler tree cannot be verified", async () => {
       provider.getExclusiveOutput = () => path.join(__dirname, "unverified-shutdown-output");
+      const release = jasmine.createSpy("retire output lease");
+      spyOn(require("../lib/output-lease"), "acquireOutputLocks").and.resolveTo({ release });
       const job = run();
       await started(job);
       const child = job.process;
       child.pid = 4321;
-      const sweep = new EventEmitter();
-      spawn.and.returnValue(sweep);
+      sweep = new EventEmitter();
       const unload = new AbortController();
       const retirement = manager.prepareToUnloadWindow(unload.signal);
       child.emit("close", 0, null);
       sweep.emit("close", 128, null);
 
       await expectAsync(retirement).toBeRejectedWithError(/taskkill 128/);
+      expect(release).toHaveBeenCalledOnceWith(job.terminationError);
       unload.abort();
       const retry = new AbortController();
       await expectAsync(manager.prepareToUnloadWindow(retry.signal)).toBeRejectedWithError(
@@ -236,7 +262,6 @@ describe("Tasks task generation and shutdown", () => {
       pending("POSIX process groups are exercised on Linux and macOS.");
       return;
     }
-    spawn.and.callThrough();
     const descendantSource = [
       "process.on('SIGTERM',()=>{});",
       "process.stdout.write('ready\\n');",

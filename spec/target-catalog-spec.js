@@ -156,6 +156,37 @@ describe("Tasks target catalog and task identity", () => {
     expect(job.targetId).toBe(selected.id);
   });
 
+  it("keeps the first expanded command when a job listener submits a duplicate", async () => {
+    configure(roots[0], [
+      {
+        name: "Selection",
+        cmd: "node",
+        args: ["-e", "process.stdout.write(process.argv[1])", "{SELECTION}"],
+      },
+    ]);
+    const editor = await focusSource(roots[0]);
+    editor.setSelectedBufferRange([
+      [0, 0],
+      [0, 7],
+    ]);
+    const target = main.manager.getTargets().find((candidate) => candidate.name === "Selection");
+    let duplicate;
+    subscriptions.add(
+      main.manager.onDidChangeJob((job) => {
+        if (job.targetId !== target.id || job.state !== "preparing" || duplicate) return;
+        editor.setSelectedBufferRange([
+          [0, 8],
+          [0, 14],
+        ]);
+        duplicate = main.runTarget(target, { editor });
+      }),
+    );
+    const first = await main.runTarget(target, { editor });
+    expect(await duplicate).toBe(first);
+    await first.completion;
+    expect(first.stdout).toBe("Current");
+  });
+
   it("forwards each task's observation mode through its retained project provider", async () => {
     configure(roots[0], [
       command("Default", "default"),

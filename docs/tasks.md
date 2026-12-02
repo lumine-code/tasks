@@ -17,7 +17,7 @@ Consumers declare `tasks` in `consumedServices` at `^1.0.0`. Tool packages regis
 
 ```ts
 type JobState = "preparing" | "running" | "collecting" | "passed" | "failed" | "cancelled";
-type JobRequest = { providerId: string; filePath: string; reason?: string };
+type JobRequest = { providerId: string; filePath: string; reason?: string; resolved?: boolean };
 type ProviderFilter = { providerId?: string };
 type DocumentFilter = ProviderFilter & { filePath?: string };
 type ArtifactTarget = { providerId: string; filePath: string };
@@ -47,8 +47,18 @@ interface TaskService {
   getArtifacts(filePath: string): Artifact[];
   associateArtifact(target: ArtifactTarget, artifactPath: string): boolean;
   getArtifactTarget(artifactPath: string): ArtifactTarget | null;
+  findArtifactTarget(
+    artifactPath: string,
+    options?: { signal: AbortSignal },
+  ): Promise<ArtifactTarget | null>;
+  observeArtifactActivity(artifactPath: string, callback: (writing: boolean) => void): Disposable;
   setObserved(
-    request: { providerId: string; filePath: string; observationMode?: ObservationMode },
+    request: {
+      providerId: string;
+      filePath: string;
+      observationMode?: ObservationMode;
+      resolved?: boolean;
+    },
     enabled: boolean,
   ): boolean;
   getObserved(filter?: ProviderFilter): Array<{ providerId: string; filePath: string }>;
@@ -71,21 +81,26 @@ interface TaskProvider {
   name: string;
   supports(filePath: string): boolean;
   resolve?(filePath: string): string;
+  describeExecution?(
+    request: { filePath: string; reason: string },
+    signal: AbortSignal,
+  ): TaskExecution | Promise<TaskExecution>;
   getExclusiveOutput?(filePath: string): string | null;
   getOutputLocks?(filePath: string, signal: AbortSignal): OutputLock[] | Promise<OutputLock[]>;
   getCommandOutputLocks?(plan: TaskPlan, signal: AbortSignal): OutputLock[] | Promise<OutputLock[]>;
   getDiagnosticPaths?(filePath: string): string[];
   observationMode?: ObservationMode;
-  prepare(
-    request: { filePath: string; reason: string },
+  prepare?(
+    request: { filePath: string; reason: string; execution?: Readonly<TaskExecution> },
     signal: AbortSignal,
-  ): TaskPlan | Promise<TaskPlan>;
+  ): Partial<TaskPlan> | null | Promise<Partial<TaskPlan> | null>;
   collectResult?(
     result: {
       job: Job;
       filePath: string;
       plan: TaskPlan;
       stdout: string;
+      stdoutPrefix?: string;
       stderr: string;
       code: number | null;
       signal: string | null;
@@ -103,7 +118,14 @@ interface TaskPlan {
   env?: Record<string, string>;
   shell?: boolean;
   traceProcess?: boolean;
+  captureOutputPrefix?: boolean;
   artifacts?: Artifact[];
+}
+
+interface TaskExecution extends TaskPlan {
+  exclusiveOutput?: string;
+  outputLocks?: OutputLock[];
+  artifactScope?: "profile";
 }
 
 interface TaskResult {
@@ -225,11 +247,15 @@ async compile(tasks, filePath) {
 
 Requests always name a provider and source path; the service never substitutes the active editor or a project. Different canonical documents may run concurrently. A second request for a running document returns its existing job. A request with `reason: "save"` also schedules one subsequent run, coalescing further saves until the current run finishes.
 
+When a caller already holds a source resolved for a given provider, `resolved: true` lets it submit that path to `run` or enable its observation without applying the provider resolver again. Disabling an observation uses its stored canonical path.
+
+Providers can describe a single execution through `describeExecution`. This callback snapshots the exact command and its resource claims before Tasks waits for the reservations. It can inspect configuration and inputs and must leave the output files alone. Tasks passes the snapshot to `prepare` once the reservations are held. Preparation can save sources and capture diagnostics or refine artifact metadata. The executable, its arguments, working directory and environment used to launch it come from the snapshot. Providers without this callback continue to declare the command from `prepare` and use the separate reservation hooks.
+
 Providers that overwrite shared output can return its absolute path or filename stem from `getExclusiveOutput`. The job exposes the physical path of this stem as `exclusiveOutputPath`. Providers can also use `getOutputLocks` to reserve additional absolute paths, including directories. An exclusive reservation blocks all other reservations of the same path. A shared reservation blocks exclusive reservations while allowing other shared reservations. Tasks resolves links and acquires reservations in a consistent order across windows of the same profile.
 
-Tasks reserves outputs before preparation and holds them through result collection and cancellation of the compiler tree. A provider can implement `getCommandOutputLocks` to recognize configured project commands that call the same compiler and return the same reservations. File operations such as cleaning can call `withOutputLocks` with the same paths. An abort signal cancels a waiting reservation. The callback runs with the reservations held and owns any cancellation of its own work after acquisition.
+Tasks reserves outputs before preparation and holds them until the compiler tree and any running preparation or result-collection callbacks finish. A stopped job can report cancellation while its output reservations are still held. Provider callbacks must settle only after their writes are done. A provider can implement `getCommandOutputLocks` to recognize configured project commands that call the same compiler and return the same reservations. File operations such as cleaning can call `withOutputLocks` with the same paths. A caller's abort signal, Tasks teardown or a window unload attempt cancels a waiting reservation. The callback runs with the reservations held and owns any cancellation of its own work after acquisition.
 
-The task log records the trigger, compiler and renderer PIDs, source, working directory, timestamps and any declared output location. Set `traceProcess` in the plan to record these details in the task log and developer console for any task.
+The task log records the trigger, compiler and renderer PIDs, source, working directory, timestamps and any declared output location. Set `traceProcess` in the plan to record these details in the task log and developer console for any task. A provider whose compiler reports metadata at launch can request `captureOutputPrefix`. Tasks passes the first 16,384 characters from standard output as `stdoutPrefix` to result collection, independently of the retained log tail.
 
 Document commands save the requested source before calling `run` when root discovery depends on its contents. The Tasks target command applies Save Before Running before resolving the source. Provider preparation saves any additional canonical source editor required by the compiler and checks its abort signal after asynchronous saves. This keeps synchronous job identity tied to the actual document root.
 
@@ -250,6 +276,8 @@ Job objects retain their identity and their fields change over time. Consumers t
 Prepared artifacts are associated with their job's canonical `filePath` before `onDidStartJob`, and collected artifacts are associated after current result collection. A provider may explicitly associate a known output when opening it, including a custom PDF path before any build has run. Artifact metadata's optional `sourcePath` does not replace the job's canonical build source for this association.
 
 `getArtifactTarget(artifactPath)` returns a fresh `{ providerId, filePath }` object for the cached association, or `null`. This getter performs no I/O or provider callbacks and can be used by command availability predicates. Associations survive log removal and history pruning. They belong to the exact provider registration generation and are cleared when it retires or the manager is disposed; re-registering the same provider ID does not restore an old association. Cancelled and retired jobs cannot publish late associations.
+
+`findArtifactTarget` is the asynchronous physical-path query for commands and providers. It recognizes directory aliases and finds associations published by Tasks managers of the same profile. `observeArtifactActivity` publishes an initial boolean and subsequent changes for a physical output. It includes managed writers from other windows of the profile. A described job can claim `artifactScope: "profile"` while writing to locations it cannot declare ahead of time. A viewer can defer reads until the reservation retires and then resolve the newly produced artifact.
 
 `onDidChangeArtifactTargets` reports each changed mapping as `{ artifactPath, target }`, using normalized absolute paths. Removal reports `target: null`; unchanged associations emit nothing. Viewers can use this event to update an already-open artifact when a provider explicitly associates it without creating a job. Association changes also invalidate command availability.
 
