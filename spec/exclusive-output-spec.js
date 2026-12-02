@@ -82,6 +82,58 @@ describe("Exclusive task output", () => {
     expect(spawn).toHaveBeenCalledTimes(3);
   });
 
+  it("allows shared reservations until a task needs the same output guard exclusively", async () => {
+    const guard = path.join(__dirname, "compiler-output-guard");
+    const shared = [{ path: guard, mode: "shared" }];
+    const exclusive = [guard];
+    let releaseFirst, releaseSecond;
+    const firstLock = first.withOutputLocks(
+      shared,
+      () => new Promise((resolve) => (releaseFirst = resolve)),
+    );
+    const secondLock = second.withOutputLocks(
+      [...shared, sharedOutput],
+      () => new Promise((resolve) => (releaseSecond = resolve)),
+    );
+    await window.conditionPromise(
+      () => Boolean(releaseFirst && releaseSecond),
+      "the shared reservations to coexist",
+    );
+    const acquire = jasmine.createSpy("exclusive operation");
+    const waiter = second.withOutputLocks(exclusive, acquire);
+    releaseFirst();
+    await firstLock;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(acquire).not.toHaveBeenCalled();
+    releaseSecond();
+    await secondLock;
+    await waiter;
+    expect(acquire).toHaveBeenCalledTimes(1);
+  });
+
+  it("releases a partially acquired set when its waiter is cancelled", async () => {
+    const earlier = path.join(__dirname, "a-output");
+    const later = path.join(__dirname, "z-output");
+    let release;
+    const hold = first.withOutputLocks(
+      [later],
+      () => new Promise((resolve) => (release = resolve)),
+    );
+    await window.conditionPromise(() => Boolean(release), "the later output to be held");
+    const controller = new AbortController();
+    const acquire = jasmine.createSpy("cancelled operation");
+    const cancelled = second.withOutputLocks([later, earlier], acquire, {
+      signal: controller.signal,
+    });
+    const rejection = expectAsync(cancelled).toBeRejected();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    controller.abort();
+    await rejection;
+    await first.withOutputLocks([earlier], () => expect(acquire).not.toHaveBeenCalled());
+    release();
+    await hold;
+  });
+
   it("records the trigger, compiler PID and absolute paths after a successful spawn", async () => {
     prepare.and.returnValue({ cmd: "compiler", traceProcess: true });
     const trace = spyOn(console, "log");

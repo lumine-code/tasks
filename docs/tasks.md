@@ -22,6 +22,7 @@ type ProviderFilter = { providerId?: string };
 type DocumentFilter = ProviderFilter & { filePath?: string };
 type ArtifactTarget = { providerId: string; filePath: string };
 type ObservationMode = "write" | "content";
+type OutputLock = string | { path: string; mode: "exclusive" | "shared" };
 
 interface TaskService {
   registerProvider(provider: TaskProvider): Disposable;
@@ -35,6 +36,11 @@ interface TaskService {
   runAction(job: Job, id: string): Promise<boolean>;
   stop(request: { providerId: string; filePath: string }): boolean;
   stopAll(filter?: ProviderFilter): number;
+  withOutputLocks<T>(
+    outputs: OutputLock[],
+    callback: () => T | Promise<T>,
+    options?: { signal: AbortSignal },
+  ): Promise<T>;
   removeLog(id: string): boolean;
   getMessages(filter?: DocumentFilter): Diagnostic[];
   clearMessages(filter?: DocumentFilter): void;
@@ -66,6 +72,8 @@ interface TaskProvider {
   supports(filePath: string): boolean;
   resolve?(filePath: string): string;
   getExclusiveOutput?(filePath: string): string | null;
+  getOutputLocks?(filePath: string, signal: AbortSignal): OutputLock[] | Promise<OutputLock[]>;
+  getCommandOutputLocks?(plan: TaskPlan, signal: AbortSignal): OutputLock[] | Promise<OutputLock[]>;
   getDiagnosticPaths?(filePath: string): string[];
   observationMode?: ObservationMode;
   prepare(
@@ -145,6 +153,7 @@ interface Job {
   targetId: string;
   providerId: string;
   filePath: string;
+  exclusiveOutputPath?: string;
   name: string;
   source: string;
   reason: string;
@@ -216,7 +225,11 @@ async compile(tasks, filePath) {
 
 Requests always name a provider and source path; the service never substitutes the active editor or a project. Different canonical documents may run concurrently. A second request for a running document returns its existing job. A request with `reason: "save"` also schedules one subsequent run, coalescing further saves until the current run finishes.
 
-Providers that overwrite shared output can return its absolute path or filename stem from `getExclusiveOutput`. Tasks acquires an exclusive lease before preparing the job, across windows sharing the same Lumine profile. The lease lasts through result collection and cancellation of the compiler tree. Providers should use the same path for tasks that can write the same files. The task log records the trigger, compiler and renderer PIDs, source, working directory, timestamps and output location for exclusive tasks. Set `traceProcess` in the plan to record the same details in the task log and developer console for any task.
+Providers that overwrite shared output can return its absolute path or filename stem from `getExclusiveOutput`. The job exposes the physical path of this stem as `exclusiveOutputPath`. Providers can also use `getOutputLocks` to reserve additional absolute paths, including directories. An exclusive reservation blocks all other reservations of the same path. A shared reservation blocks exclusive reservations while allowing other shared reservations. Tasks resolves links and acquires reservations in a consistent order across windows of the same profile.
+
+Tasks reserves outputs before preparation and holds them through result collection and cancellation of the compiler tree. A provider can implement `getCommandOutputLocks` to recognize configured project commands that call the same compiler and return the same reservations. File operations such as cleaning can call `withOutputLocks` with the same paths. An abort signal cancels a waiting reservation. The callback runs with the reservations held and owns any cancellation of its own work after acquisition.
+
+The task log records the trigger, compiler and renderer PIDs, source, working directory, timestamps and any declared output location. Set `traceProcess` in the plan to record these details in the task log and developer console for any task.
 
 Document commands save the requested source before calling `run` when root discovery depends on its contents. The Tasks target command applies Save Before Running before resolving the source. Provider preparation saves any additional canonical source editor required by the compiler and checks its abort signal after asynchronous saves. This keeps synchronous job identity tied to the actual document root.
 

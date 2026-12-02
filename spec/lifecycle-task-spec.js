@@ -133,6 +133,104 @@ describe("Tasks task generation and shutdown", () => {
     expect(manager.getObserved()).toEqual([]);
   });
 
+  it("holds window unload for an exclusive compiler and resumes requests on veto", async () => {
+    provider.getExclusiveOutput = () => path.join(__dirname, "lifecycle-output");
+    const job = run();
+    await started(job);
+    const child = job.process;
+    const unload = new AbortController();
+    const retirement = manager.prepareToUnloadWindow(unload.signal);
+    let ready = false;
+    retirement.then(() => (ready = true));
+    await tick();
+    expect(ready).toBeFalse();
+    expect(child.kill).toHaveBeenCalled();
+    expect(run()).toBeNull();
+
+    child.emit("close", null, "SIGTERM");
+    await retirement;
+    expect(job.state).toBe("cancelled");
+    expect(run()).toBeNull();
+
+    unload.abort();
+    const next = run();
+    await started(next);
+    next.process.emit("close", 0, null);
+    await next.completion;
+  });
+
+  it("waits for exclusive work before package deactivation completes", async () => {
+    const main = (await lumine.packages.activatePackage("tasks")).mainModule;
+    main.manager.registerProvider({
+      ...provider,
+      getExclusiveOutput: () => path.join(__dirname, "package-deactivation-output"),
+    });
+    const job = main.manager.run({ providerId: provider.id, filePath: source });
+    await started(job);
+    const child = job.process;
+    let retired = false;
+    const deactivation = lumine.packages.deactivatePackage("tasks").then(() => (retired = true));
+    try {
+      await window.conditionPromise(() => child.kill.calls.any(), "the shutdown signal");
+      expect(retired).toBeFalse();
+      expect(lumine.packages.getPackageLifecycleState("tasks")).toBe("deactivating");
+    } finally {
+      child.emit("close", null, "SIGTERM");
+      await deactivation;
+    }
+    expect(job.state).toBe("cancelled");
+  });
+
+  it("includes a running asynchronous output operation in the window unload drain", async () => {
+    let enter, finish;
+    const entered = new Promise((resolve) => (enter = resolve));
+    const pending = new Promise((resolve) => (finish = resolve));
+    const output = path.join(__dirname, "asynchronous-cleanup-output");
+    const cleanup = manager.withOutputLocks([output], () => {
+      enter();
+      return pending;
+    });
+    await entered;
+    const unload = new AbortController();
+    let ready = false;
+    const retirement = manager.prepareToUnloadWindow(unload.signal).then(() => (ready = true));
+    try {
+      await tick();
+      expect(ready).toBeFalse();
+      await expectAsync(manager.withOutputLocks([output], () => {})).toBeRejectedWithError(
+        "Tasks is shutting down.",
+      );
+    } finally {
+      finish();
+      await Promise.all([cleanup, retirement]);
+    }
+    expect(ready).toBeTrue();
+  });
+
+  if (process.platform === "win32") {
+    it("keeps refusing graceful unload when an exclusive compiler tree cannot be verified", async () => {
+      provider.getExclusiveOutput = () => path.join(__dirname, "unverified-shutdown-output");
+      const job = run();
+      await started(job);
+      const child = job.process;
+      child.pid = 4321;
+      const sweep = new EventEmitter();
+      spawn.and.returnValue(sweep);
+      const unload = new AbortController();
+      const retirement = manager.prepareToUnloadWindow(unload.signal);
+      child.emit("close", 0, null);
+      sweep.emit("close", 128, null);
+
+      await expectAsync(retirement).toBeRejectedWithError(/taskkill 128/);
+      unload.abort();
+      const retry = new AbortController();
+      await expectAsync(manager.prepareToUnloadWindow(retry.signal)).toBeRejectedWithError(
+        /taskkill 128/,
+      );
+      retry.abort();
+    });
+  }
+
   it("kills a POSIX descendant that ignores SIGTERM after its compiler parent exits", async () => {
     if (process.platform === "win32") {
       pending("POSIX process groups are exercised on Linux and macOS.");

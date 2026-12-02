@@ -420,6 +420,30 @@ describe("Settled task source observation", () => {
     expect(manager.getJobs()).toEqual([stopped, next]);
   });
 
+  for (const mode of ["write", "content"]) {
+    it(`preserves an immediate post-Stop ${mode} change when its watcher hint is delayed`, async () => {
+      provider.observationMode = mode;
+      await observe();
+      const stopped = await changedExecution();
+      const child = stopped.process;
+      child.kill = () => true;
+      write(source, "changed before stopping\n");
+      await pause(200);
+
+      stopped.stop();
+      fs.writeFileSync(source, "changed after Stop, before the next watch hint\n");
+      await pause(200);
+      hint();
+      child.emit("close", null, "SIGTERM");
+
+      expect((await stopped.completion).state).toBe("cancelled");
+      const next = await nextExecution(2);
+      await finish(next);
+      expect(manager.getJobs()).toEqual([stopped, next]);
+      expect(errors).not.toHaveBeenCalled();
+    });
+  }
+
   for (const savesAfterStop of [false, true]) {
     it(`${savesAfterStop ? "accepts a new save" : "does not replay an old save"} when a stopped source watcher becomes ready`, async () => {
       let arm, readFinished;
@@ -445,7 +469,7 @@ describe("Settled task source observation", () => {
       expect(stopped.state).toBe("preparing");
       write(source, "changed while watcher was arming\n");
       stopped.stop();
-      if (savesAfterStop) write(source, "a new change after stopping during startup\n");
+      if (savesAfterStop) fs.writeFileSync(source, "a new change after stopping during startup\n");
       arm();
       await stopped.completion;
       expect(stopped.state).toBe("cancelled");
