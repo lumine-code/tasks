@@ -531,7 +531,7 @@ describe("Shared build tasks", () => {
         const sweep = new EventEmitter();
         spawn.and.returnValue(sweep);
         job.stop();
-        expect(spawn).toHaveBeenCalledWith("taskkill", ["/pid", "4321", "/T", "/F"], {
+        expect(spawn).toHaveBeenCalledWith("taskkill", ["/PID", "4321", "/T", "/F"], {
           windowsHide: true,
           stdio: "ignore",
         });
@@ -563,6 +563,28 @@ describe("Shared build tasks", () => {
       expect(job.terminationError?.message).toContain("taskkill 128");
       expect(job.log.getText()).toContain("Unable to verify termination");
     });
+
+    for (const timing of ["synchronous", "asynchronous"]) {
+      it(`falls back to the compiler after a ${timing} sweep spawn error`, async () => {
+        const job = await started();
+        job.plan.exclusiveOutput = source;
+        const child = job.process;
+        child.pid = 4321;
+        const error = new Error("The sweep could not start.");
+        const sweep = new EventEmitter();
+        if (timing === "synchronous") spawn.and.throwError(error);
+        else spawn.and.returnValue(sweep);
+        job.stop();
+        if (timing === "asynchronous") {
+          sweep.emit("error", error);
+          sweep.emit("close", 0, null);
+        }
+
+        expect((await job.completion).state).toBe("cancelled");
+        expect(child.kill).toHaveBeenCalledOnceWith("SIGKILL");
+        expect(job.terminationError?.message).toContain(error.message);
+      });
+    }
   }
 
   it("closes noninteractive standard input instead of leaving a compiler waiting", async () => {
