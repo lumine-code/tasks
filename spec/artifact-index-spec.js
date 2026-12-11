@@ -60,6 +60,18 @@ describe("Task artifact activity", () => {
     expect(watcher.dispose).toHaveBeenCalledTimes(1);
   });
 
+  it("reports failed watch teardown even when the manager stays open", async () => {
+    const report = spyOn(console, "error");
+    const release = Promise.withResolvers();
+    watcher.closed = release.promise;
+    const subscription = await observe();
+    subscription.dispose();
+    const error = new Error("Unsubscribe failed");
+    release.reject(error);
+    await window.flushMicrotasks();
+    expect(report).toHaveBeenCalledOnceWith("Unable to release the task artifact watch", error);
+  });
+
   it("checks a foreign writer for crashes and stops when only a source mapping remains", async () => {
     const pid = process.pid + 1;
     let writing = true;
