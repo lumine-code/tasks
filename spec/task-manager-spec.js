@@ -477,8 +477,10 @@ describe("Shared build tasks", () => {
     replacement.dispose();
   });
 
-  it("stops an actual compiler and its descendant process", async () => {
+  it("holds an actual compiler's output reservation until its process tree closes", async () => {
     spawn.and.callThrough();
+    const output = source + ".pdf";
+    provider.getExclusiveOutput = () => output;
     provider.prepare = () => ({
       cmd: "node",
       args: [
@@ -509,13 +511,16 @@ describe("Shared build tasks", () => {
       }
       descendant = Number.parseInt(job.stdout, 10);
       expect(alive(descendant)).toBeTrue();
-      job.stop();
+      expect(job.outputLease).toBeDefined();
+      const successor = manager.withOutputLocks([output], () => ({
+        compilerClosed: job.processClosed,
+        descendantAlive: alive(descendant),
+      }));
+      expect(job.stop()).toBeTrue();
+      expect(job.stop()).toBeFalse();
       await job.completion;
-      if (process.platform === "win32") expect(alive(descendant)).toBeFalse();
-      while (alive(descendant) && Date.now() < deadline)
-        await new Promise((resolve) => setTimeout(resolve, 10));
       expect(job.state).toBe("cancelled");
-      expect(alive(descendant)).toBeFalse();
+      expect(await successor).toEqual({ compilerClosed: true, descendantAlive: false });
     } finally {
       job.stop();
       if (descendant && alive(descendant)) process.kill(descendant, "SIGKILL");
@@ -562,6 +567,39 @@ describe("Shared build tasks", () => {
       expect(job.state).toBe("cancelled");
       expect(job.terminationError?.message).toContain("taskkill 128");
       expect(job.log.getText()).toContain("Unable to verify termination");
+    });
+
+    it("finishes an unverified stop when a descendant keeps the compiler's pipes open", async () => {
+      const release = jasmine.createSpy("release output with the termination error");
+      spyOn(require("../lib/output-lease"), "acquireOutputLocks").and.resolveTo({ release });
+      provider.getExclusiveOutput = () => source + ".pdf";
+      provider.retireExecution = jasmine.createSpy("retire the output directory");
+      const finished = jasmine.createSpy("did-finish-job");
+      manager.onDidFinishJob(finished);
+      const job = await started();
+      const child = job.process;
+      child.pid = 4321;
+      child.kill.and.callFake(() => {
+        queueMicrotask(() => child.emit("exit", null, "SIGKILL"));
+        return true;
+      });
+      const sweep = new EventEmitter();
+      spawn.and.returnValue(sweep);
+
+      job.stop();
+      sweep.emit("close", 128, null);
+      expect((await job.completion).state).toBe("cancelled");
+      expect(job.processClosed).not.toBeTrue();
+      expect(child.stdout.destroyed).toBeTrue();
+      expect(child.stderr.destroyed).toBeTrue();
+      expect(job.terminationError?.message).toContain("taskkill 128");
+      expect(release).toHaveBeenCalledOnceWith(job.terminationError);
+      expect(provider.retireExecution).not.toHaveBeenCalled();
+
+      child.emit("close", null, "SIGKILL");
+      await tick();
+      expect(finished).toHaveBeenCalledOnceWith(job);
+      expect(release).toHaveBeenCalledOnceWith(job.terminationError);
     });
 
     for (const timing of ["synchronous", "asynchronous"]) {
