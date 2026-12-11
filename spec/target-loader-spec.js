@@ -300,14 +300,12 @@ describe("tasks configuration loader", () => {
   });
 
   it("cancels an in-flight project crawl without waiting for it to finish", async () => {
-    let entered, release, options;
+    let entered, options;
     const started = new Promise((resolve) => {
       entered = resolve;
     });
-    const crawl = new Promise((resolve) => {
-      release = resolve;
-    });
-    crawl.cancel = jasmine.createSpy("cancel crawl");
+    const { promise: crawl, reject } = Promise.withResolvers();
+    crawl.cancel = jasmine.createSpy("cancel crawl").and.throwError("Unable to cancel crawl");
     spyOn(lumine.project, "crawl").and.callFake((value) => {
       options = value;
       entered();
@@ -323,7 +321,8 @@ describe("tasks configuration loader", () => {
     await expectAsync(pending).toBeRejectedWith(reason);
     expect(crawl.cancel).toHaveBeenCalledTimes(1);
     options.didFindPaths([path.join(directory, ".lumine", "tasks.json")]);
-    release();
+    reject(new Error("Project crawl failed after cancellation"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
   });
 
   it("does not load another config after cancellation during the first read", async () => {

@@ -154,6 +154,28 @@ describe("Shared build tasks", () => {
     expect(spawn).not.toHaveBeenCalled();
   });
 
+  it("observes a plan failure after cancellation during execution description", async () => {
+    const { promise: plan, reject } = Promise.withResolvers();
+    const observe = jasmine.createSpy("observe plan").and.callFake((resolve, fail) => {
+      plan.then(resolve, fail);
+    });
+    provider.describeExecution = () => {
+      expect(job.stop()).toBeTrue();
+      return { then: observe };
+    };
+    const job = run();
+    await job.completion;
+    reject(new Error("Task description failed after cancellation"));
+    await tick();
+    expect(observe).toHaveBeenCalledTimes(1);
+    expect(observe.calls.first()?.args.map((handler) => typeof handler)).toEqual([
+      "function",
+      "function",
+    ]);
+    expect(job.state).toBe("cancelled");
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
   it("settles cancellation while result collection ignores the abort signal", async () => {
     let release;
     provider.collectResult = () =>
