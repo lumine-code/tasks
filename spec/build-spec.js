@@ -453,6 +453,87 @@ describe("Tasks workspace integration", () => {
     }
   });
 
+  it("shares one pre-build write across split views and concurrent targets", async () => {
+    await configure([target("One", "one"), target("Two", "two")]);
+    lumine.config.set("tasks.saveOnBuild", true);
+    const split = editor.copy();
+    lumine.workspace.paneForItem(editor).splitRight({ items: [split] });
+    const buffer = editor.getBuffer();
+    editor.setText("modified");
+    const writing = Promise.withResolvers();
+    const save = spyOn(buffer, "save").and.returnValue(writing.promise);
+    const run = spyOn(main.manager, "run").and.returnValue("started");
+    const pending = main.targets.map((task) => main.runTarget(task));
+    try {
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(run).not.toHaveBeenCalled();
+      split.destroy();
+      writing.resolve();
+      expect(await Promise.all(pending)).toEqual(["started", "started"]);
+      expect(save).toHaveBeenCalledTimes(1);
+    } finally {
+      writing.resolve();
+      if (!split.isDestroyed()) split.destroy();
+    }
+  });
+
+  it("rejects a project plan if its source moves while a different file is being saved", async () => {
+    await configure([{ name: "Run", cmd: "node", args: ["{FILE_ACTIVE}"] }]);
+    const otherPath = path.join(directory, "second.txt");
+    fs.writeFileSync(otherPath, "old");
+    const other = await lumine.workspace.open(otherPath, { activateItem: false });
+    other.setText("modified");
+    const writing = Promise.withResolvers();
+    const save = spyOn(other, "save").and.returnValue(writing.promise);
+    const run = spyOn(main.manager, "run");
+    lumine.config.set("tasks.saveOnBuild", true);
+    const pending = main.runTarget(main.targets[0], { editor });
+    expect(save).toHaveBeenCalledTimes(1);
+    const previous = editor.getPath();
+    editor.getBuffer().setPath(path.join(directory, "renamed.txt"));
+    editor.getBuffer().setPath(previous);
+    writing.resolve();
+    expect(await pending).toBeNull();
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("queues a newer document revision behind the pending source write", async () => {
+    const lease = main.manager.registerProvider({
+      id: "document",
+      name: "Document",
+      supports: (file) => file.endsWith(".txt"),
+      prepare: () => ({ cmd: "node" }),
+    });
+    const first = Promise.withResolvers();
+    const next = Promise.withResolvers();
+    try {
+      await main.refreshTargets();
+      const task = main.targets.find((candidate) => candidate.providerId === "document");
+      lumine.config.set("tasks.saveOnBuild", true);
+      const lookup = spyOn(lumine.workspace, "getTextEditorsForPath").and.callThrough();
+      const save = spyOn(editor, "save").and.returnValues(first.promise, next.promise);
+      const run = spyOn(main.manager, "run").and.returnValue("started");
+      editor.setText("first");
+      const earlier = main.runTarget(task);
+      editor.setText("next");
+      const later = main.runTarget(task);
+      expect(lookup).toHaveBeenCalledWith(editor.getPath(), { exact: true });
+      expect(save).toHaveBeenCalledTimes(1);
+      first.resolve();
+      await window.flushMicrotasks();
+      expect(save).toHaveBeenCalledTimes(2);
+      expect(await earlier).toBe("started");
+      editor.getBuffer().setPath(path.join(directory, "renamed.txt"));
+      next.resolve();
+      expect(await later).toBeNull();
+      expect(run).toHaveBeenCalledTimes(1);
+    } finally {
+      first.resolve();
+      next.resolve();
+      lease.dispose();
+    }
+  });
+
   it("includes document providers for standalone files without a project", async () => {
     lumine.project.setPaths([]);
     const lease = main.manager.registerProvider({

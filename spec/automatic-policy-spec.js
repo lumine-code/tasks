@@ -90,6 +90,27 @@ describe("Shared document build policy for the None grammar", () => {
     expect(manager.automaticAllowed("dynamic-policy", childPath)).toBeFalse();
   });
 
+  it("uses the path index for direct documents and resolves a split child only once", () => {
+    manager.registerProvider({
+      id: "direct",
+      name: "Direct",
+      supports: () => true,
+      prepare: () => new Promise(() => {}),
+    });
+    const split = editor.copy();
+    lumine.workspace.paneForItem(editor).splitRight({ items: [split] });
+    try {
+      const scan = spyOn(lumine.workspace, "getTextEditors").and.callThrough();
+      expect(manager.automaticAllowed("direct", childPath)).toBeTrue();
+      expect(scan).not.toHaveBeenCalled();
+      const resolve = spyOn(manager.providers.get("policy").provider, "resolve").and.callThrough();
+      expect(manager.automaticAllowed("policy", rootPath)).toBeTrue();
+      expect(resolve.calls.allArgs().filter(([file]) => file === childPath).length).toBe(1);
+    } finally {
+      split.destroy();
+    }
+  });
+
   it("does not cancel a replacement started synchronously by a terminal callback", async () => {
     const first = manager.run({ providerId: "policy", filePath: rootPath, reason: "save" });
     let replacement;
