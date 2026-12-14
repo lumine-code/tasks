@@ -310,10 +310,10 @@ describe("Tasks consumed service ownership", () => {
     expect(spawn).not.toHaveBeenCalled();
   });
 
-  it("does not register editor listeners through a copied retired observation callback", () => {
-    const observe = lumine.workspace.observeTextEditors.bind(lumine.workspace);
+  it("does not register buffer listeners through a copied retired observation callback", () => {
+    const observe = lumine.workspace.observeTextEditorBuffers.bind(lumine.workspace);
     let callback;
-    spyOn(lumine.workspace, "observeTextEditors").and.callFake((create) => {
+    spyOn(lumine.workspace, "observeTextEditorBuffers").and.callFake((create) => {
       callback = create;
       return observe(create);
     });
@@ -323,12 +323,21 @@ describe("Tasks consumed service ownership", () => {
     main.deactivate();
     main.activate();
     const editor = lumine.workspace.buildTextEditor();
-    const grammar = spyOn(editor, "onDidChangeGrammar").and.callThrough();
+    const buffer = editor.getBuffer();
+    const grammar = spyOn(buffer, "onDidChangeLanguageMode").and.callThrough();
+    const pathChange = spyOn(buffer, "onDidChangePath").and.callThrough();
     try {
-      retired(editor);
+      retired(buffer, () => editor);
       expect(grammar).not.toHaveBeenCalled();
-      callback(editor);
+      expect(pathChange).not.toHaveBeenCalled();
+      const current = callback(buffer, () => editor);
       expect(grammar).toHaveBeenCalledTimes(1);
+      expect(pathChange).toHaveBeenCalledTimes(1);
+      expect(main.buildSources.has(buffer)).toBeTrue();
+      current.dispose();
+      expect(main.buildSources.has(buffer)).toBeFalse();
+      expect(grammar.calls.first().returnValue.disposed).toBeTrue();
+      expect(pathChange.calls.first().returnValue.disposed).toBeTrue();
     } finally {
       editor.destroy();
     }
