@@ -644,6 +644,84 @@ describe("Tasks execution history and details", () => {
     expect(job.log.getText()).toBe(retained);
   });
 
+  it("preserves native text selection and stream formatting while trimming a log", () => {
+    lumine.config.set("tasks.maxOutputLines", 100);
+    const job = addJob(target("Compile"), "running", "old\nselected\n");
+    openPanel();
+    panel.selectJob(job);
+    const text = panel.output.firstChild.firstChild;
+    const selection = document.getSelection();
+    selection.setBaseAndExtent(text, 4, text, 12);
+    try {
+      job.log.append("line\n".repeat(98));
+      expect(panel.output.firstChild.firstChild).toBe(text);
+      expect(text.data.startsWith("selected\n")).toBeTrue();
+      expect(selection.toString()).toBe("selected");
+      job.log.append("tail", "stderr");
+      expect(panel.output.children.length).toBe(2);
+      expect(panel.output.lastChild.className).toBe("task-output-stderr");
+      expect(selection.toString()).toBe("selected");
+      expect(panel.output.textContent).toBe(job.log.getText());
+    } finally {
+      selection.removeAllRanges();
+    }
+  });
+
+  it("matches retained text across mixed limits, oversized writes and resets", () => {
+    lumine.config.set("tasks.maxOutputLines", 100);
+    lumine.config.set("tasks.maxOutputCharacters", 1000);
+    const job = addJob(target("Compile"), "running", "");
+    openPanel();
+    panel.selectJob(job);
+    let expected = "";
+    const append = (text, stream) => {
+      expected = (expected + text).slice(-1000).split("\n").slice(-100).join("\n");
+      job.log.append(text, stream);
+      expect(job.log.getText()).toBe(expected);
+      expect(panel.output.textContent).toBe(expected);
+    };
+    try {
+      for (let i = 0; i < 250; i++) append(`line ${i}\n`, i % 2 ? "stdout" : "stderr");
+      expect(panel.output.children.length).toBe(99);
+      append("a".repeat(900), "command");
+      append("z".repeat(1400), "stderr");
+      expect(panel.output.children.length).toBe(1);
+      expect(panel.output.firstChild.className).toBe("task-output-stderr");
+      append("\n".repeat(200), "stderr");
+      expect(panel.output.textContent).toBe("\n".repeat(99));
+      panel.showList();
+      panel.selectJob(job);
+      expect(panel.output.textContent).toBe(expected);
+      job.log.clear();
+      expect(panel.output.childElementCount).toBe(0);
+      expected = "";
+      append("new", "stdout");
+    } finally {
+      lumine.config.unset("tasks.maxOutputCharacters");
+    }
+  });
+
+  it("coalesces a stream without repeatedly reading or remounting the retained log", () => {
+    const job = addJob(target("Compile"));
+    openPanel();
+    panel.selectJob(job);
+    const read = spyOn(job.log, "getText").and.callThrough();
+    const remount = spyOn(panel.output, "replaceChildren").and.callThrough();
+    const request = spyOn(
+      panel.output.ownerDocument.defaultView,
+      "requestAnimationFrame",
+    ).and.callThrough();
+    lumine.config.set("tasks.maxOutputLines", 100);
+    for (let i = 0; i < 200; i++) job.log.append("x\n");
+    expect(panel.output.childElementCount).toBe(1);
+    expect(remount).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(panel.output.textContent).toBe(job.log.getText());
+    panel.showList();
+    expect(panel.followFrame.pending).toBeFalse();
+  });
+
   it("waits for output before allowing log hiding and removes destructive clear commands", () => {
     const job = addJob(target("Compile"), "running", "");
     openPanel();
