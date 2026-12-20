@@ -31,11 +31,11 @@ describe("Task artifact activity", () => {
     await Promise.all([index.dispose(), writer.dispose()]);
   });
 
-  async function observe() {
+  async function observe({ fakeClock = true } = {}) {
     const count = changes.length;
     const subscription = index.observe(pdf, (active) => changes.push(active));
     await window.conditionPromise(() => {
-      window.advanceClock(0);
+      if (fakeClock) window.advanceClock(0);
       return changes.length > count;
     }, "the initial writer state");
     return subscription;
@@ -47,13 +47,17 @@ describe("Task artifact activity", () => {
   }
 
   it("shares one watch, leaves SQLite idle and releases it with the last listener", async () => {
-    const first = await observe();
-    const second = await observe();
+    // Let the renderer clock drive startup while path resolution and the first
+    // SQLite read use real I/O. Verify that neither read schedules a poll.
+    jasmine.useRealClock();
+    const schedule = spyOn(index, "schedule").and.callThrough();
+    const reads = spyOn(index, "rows").and.callThrough();
+    const first = await observe({ fakeClock: false });
+    const second = await observe({ fakeClock: false });
     expect(changes).toEqual([false, false]);
     expect(lumine.fileWatchClient.watchFile).toHaveBeenCalledOnceWith(index.filePath);
-    const reads = spyOn(index, "rows").and.callThrough();
-    await advance(60000);
-    expect(reads).not.toHaveBeenCalled();
+    expect(reads).toHaveBeenCalledTimes(2);
+    expect(schedule.calls.allArgs().map(([delay = 0]) => delay)).toEqual([0, 0]);
     first.dispose();
     expect(watcher.dispose).not.toHaveBeenCalled();
     second.dispose();
