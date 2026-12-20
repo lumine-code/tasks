@@ -132,7 +132,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@lumine-code/fs-temp": "github:lumine-code/fs-temp#31808e36101a3e26a740577639f3292827aa0851",
+    "@lumine-code/fs-temp": "github:lumine-code/fs-temp#f12314d9feff4ea9b723d4e3969825cf7cccc58d",
     "eslint": "^10.17.0",
     "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-n": "^18.6.0",
