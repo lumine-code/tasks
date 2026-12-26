@@ -8,14 +8,6 @@ const { Disposable } = require("lumine");
 describe("Task source snapshots", () => {
   let directory, source, child, snapshots, handles, invalidated, errors, readiness;
   const contents = "original\n";
-  const deferred = () => {
-    let resolve;
-    const promise = new Promise((value) => {
-      resolve = value;
-    });
-    return { promise, resolve };
-  };
-
   beforeEach((t) => {
     directory = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "task-sources-")));
     source = path.join(directory, "source.txt");
@@ -111,7 +103,7 @@ describe("Task source snapshots", () => {
   });
 
   it("does not miss a source replacement while observation is arming", async (t) => {
-    const armed = deferred();
+    const armed = Promise.withResolvers();
     readiness = armed.promise;
     const read = snapshots.read.bind(snapshots);
     let initialRead;
