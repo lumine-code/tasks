@@ -367,6 +367,23 @@ describe("tasks configuration loader", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
 
+  it("can stop processing a large document between batches of tasks", async (t) => {
+    const config = writeConfig(
+      "",
+      Array.from({ length: 1024 }, () => ({ cmd: "node" })),
+    );
+    const controller = new AbortController();
+    const readFile = fsPromises.readFile;
+    t.mock.method(fsPromises, "readFile", async (...args) => {
+      const contents = await readFile(...args);
+      if (args[0] === config) setImmediate(() => controller.abort());
+      return contents;
+    });
+    await assert.rejects(loadConfigTargets(directory, { signal: controller.signal }), {
+      name: "AbortError",
+    });
+  });
+
   it("does not load another config after cancellation during the first read", async (t) => {
     const first = writeConfig("", { cmd: "node" });
     writeConfig("nested", { cmd: "node" });

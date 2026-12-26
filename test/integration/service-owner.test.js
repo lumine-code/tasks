@@ -377,7 +377,7 @@ describe("Tasks consumed service ownership", () => {
     current(events);
     t.mock.timers.tick(150);
     assert.equal(main.refreshTargets.mock.callCount(), 1);
-    globalThis.assertCalledWith(main.refreshTargets);
+    globalThis.assertCalledWith(main.refreshTargets, { reloadConfig: false });
   });
 
   it("suppresses a rejected status toggle after its activation is replaced", async (t) => {
