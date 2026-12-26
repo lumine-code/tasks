@@ -1,3 +1,5 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const path = require("node:path");
 const temp = require("@lumine-code/fs-temp").track();
 const { Emitter } = require("lumine");
@@ -5,11 +7,11 @@ const { Emitter } = require("lumine");
 describe("Task artifact activity", () => {
   let index, writer, pdf, events, watcher, changes, refreshStarted, writerStateChanged;
 
-  beforeEach(() => {
+  beforeEach((t) => {
     // Path resolution and SQLite do real I/O. Keep their refresh timers on the
     // same renderer clock and wait for the notifications they actually produce.
-    jasmine.useRealClock();
-    const ArtifactIndex = require("../lib/artifact-index");
+
+    const ArtifactIndex = require("../../lib/artifact-index");
     const profile = temp.mkdirSync({ dir: lumine.getConfigDirPath(), prefix: "artifact-index-" });
     index = new ArtifactIndex(profile);
     writer = new ArtifactIndex(profile);
@@ -18,7 +20,7 @@ describe("Task artifact activity", () => {
     refreshStarted = Promise.withResolvers();
     writerStateChanged = Promise.withResolvers();
     const refresh = index.refresh.bind(index);
-    spyOn(index, "refresh").and.callFake(() => {
+    t.mock.method(index, "refresh", () => {
       const completion = refresh();
       refreshStarted.resolve({ completion });
       refreshStarted = Promise.withResolvers();
@@ -34,9 +36,16 @@ describe("Task artifact activity", () => {
       onDidChange: (callback) => events.on("change", callback),
       onDidInvalidate: (callback) => events.on("invalidate", callback),
       onDidError: (callback) => events.on("error", callback),
-      dispose: jasmine.createSpy("dispose database watch").and.callFake(() => events.dispose()),
+      dispose: t.mock.fn(() => events.dispose()),
     };
-    spyOn(lumine.fileWatchClient, "watchFile").and.returnValue(watcher);
+    t.mock.method(
+      lumine.fileWatchClient,
+      "watchFile",
+      (
+        (value) => () =>
+          value
+      )(watcher),
+    );
   });
 
   afterEach(async () => {
@@ -59,23 +68,29 @@ describe("Task artifact activity", () => {
     return subscription;
   }
 
-  it("shares one watch, leaves SQLite idle and releases it with the last listener", async () => {
-    const schedule = spyOn(index, "schedule").and.callThrough();
-    const reads = spyOn(index, "rows").and.callThrough();
+  it("shares one watch, leaves SQLite idle and releases it with the last listener", async (t) => {
+    const schedule = t.mock.method(index, "schedule");
+    const reads = t.mock.method(index, "rows");
     const first = await observe();
     const second = await observe();
-    expect(changes).toEqual([false, false]);
-    expect(lumine.fileWatchClient.watchFile).toHaveBeenCalledOnceWith(index.filePath);
-    expect(reads).toHaveBeenCalledTimes(2);
-    expect(schedule.calls.allArgs().map(([delay = 0]) => delay)).toEqual([0, 0]);
+    assert.deepEqual(changes, [false, false]);
+    assert.deepEqual(
+      lumine.fileWatchClient.watchFile.mock.calls.map((call) => call.arguments),
+      [[index.filePath]],
+    );
+    assert.equal(reads.mock.callCount(), 2);
+    assert.deepEqual(
+      schedule.mock.calls.map((call) => call.arguments).map(([delay = 0]) => delay),
+      [0, 0],
+    );
     first.dispose();
-    expect(watcher.dispose).not.toHaveBeenCalled();
+    assert.equal(watcher.dispose.mock.callCount(), 0);
     second.dispose();
-    expect(watcher.dispose).toHaveBeenCalledTimes(1);
+    assert.equal(watcher.dispose.mock.callCount(), 1);
   });
 
-  it("reports failed watch teardown even when the manager stays open", async () => {
-    const report = spyOn(console, "error");
+  it("reports failed watch teardown even when the manager stays open", async (t) => {
+    const report = t.mock.method(console, "error", () => {});
     const release = Promise.withResolvers();
     watcher.closed = release.promise;
     const subscription = await observe();
@@ -83,38 +98,41 @@ describe("Task artifact activity", () => {
     const error = new Error("Unsubscribe failed");
     release.reject(error);
     await index.closed;
-    expect(report).toHaveBeenCalledOnceWith("Unable to release the task artifact watch", error);
+    assert.deepEqual(
+      report.mock.calls.map((call) => call.arguments),
+      [["Unable to release the task artifact watch", error]],
+    );
   });
 
-  it("checks a foreign writer for crashes and stops when only a source mapping remains", async () => {
+  it("checks a foreign writer for crashes and stops when only a source mapping remains", async (t) => {
     const pid = process.pid + 1;
     let writing = true;
-    const reads = spyOn(index, "rows").and.callFake(async ([, artifact]) => {
+    const reads = t.mock.method(index, "rows", async ([, artifact]) => {
       const rows = [{ pid, artifact, source: "{}" }];
       if (writing) rows.push({ pid, artifact, source: null });
       return rows;
     });
     await observe();
-    expect(changes).toEqual([true]);
+    assert.deepEqual(changes, [true]);
     const rechecked = nextRefreshCompletion();
     writing = false;
     await rechecked;
-    expect(changes).toEqual([true, false]);
-    expect(reads).toHaveBeenCalledTimes(2);
-    expect(index.timer).toBeNull();
+    assert.deepEqual(changes, [true, false]);
+    assert.equal(reads.mock.callCount(), 2);
+    assert.equal(index.timer, null);
   });
 
-  it("rechecks writers while the watcher is unavailable and returns to idle on recovery", async () => {
-    const report = spyOn(console, "error");
+  it("rechecks writers while the watcher is unavailable and returns to idle on recovery", async (t) => {
+    const report = t.mock.method(console, "error", () => {});
     await observe();
     const afterError = nextRefreshCompletion();
     events.emit("error", new Error("Observation was interrupted"));
     await afterError;
-    expect(report).toHaveBeenCalledTimes(1);
+    assert.equal(report.mock.callCount(), 1);
     const active = writerStateChanged.promise;
     await writer.beginWriting("compile", [pdf], undefined, new AbortController().signal);
     await active;
-    expect(changes).toEqual([false, true]);
+    assert.deepEqual(changes, [false, true]);
 
     const inactive = writerStateChanged.promise;
     writer.endWriting("compile");
@@ -122,39 +140,39 @@ describe("Task artifact activity", () => {
     const recovered = nextRefreshCompletion();
     events.emit("invalidate", { path: index.filePath, generation: 2 });
     await Promise.all([inactive, recovered]);
-    expect(changes).toEqual([false, true, false]);
-    expect(index.timer).toBeNull();
+    assert.deepEqual(changes, [false, true, false]);
+    assert.equal(index.timer, null);
   });
 
-  it("does not publish an idle snapshot superseded by another writer during the read", async () => {
+  it("does not publish an idle snapshot superseded by another writer during the read", async (t) => {
     const signal = new AbortController().signal;
     await writer.beginWriting("first", [pdf], undefined, signal);
     await observe();
-    expect(changes).toEqual([true]);
+    assert.deepEqual(changes, [true]);
     writer.endWriting("first");
     await writer.pendingWrites;
     const pending = Promise.withResolvers();
-    const reads = spyOn(index, "rows").and.returnValue(pending.promise);
+    const reads = t.mock.method(index, "rows");
+    reads.mock.mockImplementationOnce(() => pending.promise);
     const reading = refreshStarted.promise;
     events.emit("change", [{ action: "updated", path: index.filePath }]);
     const { completion } = await reading;
-    expect(reads).toHaveBeenCalledTimes(1);
+    assert.equal(reads.mock.callCount(), 1);
 
     await writer.beginWriting("next", [pdf], undefined, signal);
-    reads.and.callThrough();
     const reread = nextRefreshCompletion();
     events.emit("invalidate", { path: index.filePath, generation: 2 });
     pending.resolve([]);
     await Promise.all([completion, reread]);
-    expect(reads).toHaveBeenCalledTimes(2);
-    expect(changes).toEqual([true]);
+    assert.equal(reads.mock.callCount(), 2);
+    assert.deepEqual(changes, [true]);
 
     writer.endWriting("next");
     await writer.pendingWrites;
     const released = nextRefreshCompletion();
     events.emit("change", [{ action: "updated", path: index.filePath }]);
     await released;
-    expect(changes).toEqual([true, false]);
+    assert.deepEqual(changes, [true, false]);
   });
 
   it("publishes local profile reservations and releases without a filesystem hint", async () => {
@@ -162,11 +180,11 @@ describe("Task artifact activity", () => {
     const active = writerStateChanged.promise;
     await index.beginWriting("compile", [], "profile", new AbortController().signal);
     await active;
-    expect(changes).toEqual([false, true]);
+    assert.deepEqual(changes, [false, true]);
     const inactive = writerStateChanged.promise;
     index.endWriting("compile");
     await index.pendingWrites;
     await inactive;
-    expect(changes).toEqual([false, true, false]);
+    assert.deepEqual(changes, [false, true, false]);
   });
 });

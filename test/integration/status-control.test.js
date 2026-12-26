@@ -1,3 +1,5 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
@@ -6,9 +8,8 @@ const { EventEmitter } = require("node:events");
 
 describe("Shared Tasks status control", () => {
   let main, bar, directory, source, leases, children;
-  beforeEach(async () => {
-    jasmine.useRealClock();
-    jasmine.attachToDOM(lumine.workspace.getElement());
+  beforeEach(async (t) => {
+    globalThis.attachToDOM(lumine.workspace.getElement());
     const status = await lumine.packages.activatePackage("status-bar");
     bar = status.mainModule.statusBar;
     lumine.config.set("tasks.statusBar", true);
@@ -19,7 +20,7 @@ describe("Shared Tasks status control", () => {
     leases = [];
     children = [];
     const realSpawn = childProcess.spawn.bind(childProcess);
-    spyOn(childProcess, "spawn").and.callFake((command, args, options) => {
+    t.mock.method(childProcess, "spawn", (command, args, options) => {
       if (command !== "fixture") return realSpawn(command, args, options);
       const child = new EventEmitter();
       child.stdout = new EventEmitter();
@@ -71,26 +72,26 @@ describe("Shared Tasks status control", () => {
   it("owns one themed tools icon across multiple document providers", () => {
     provider("first");
     provider("second");
-    expect(tiles().length).toBe(1);
+    assert.equal(tiles().length, 1);
     const element = tiles()[0].getItem();
-    expect(element.tagName).toBe("STATUS-BAR-TILE");
-    expect(element.classList.contains("status-bar-item")).toBeTrue();
-    expect(element.querySelector(".icon-tools.is-icon-only")).not.toBeNull();
-    expect(element.getAttribute("role")).toBe("button");
-    expect(element.tabIndex).toBe(0);
-    expect(main.statusNewIndicator.tagName).toBe("SUP");
-    expect(main.statusNewIndicator.textContent).toBe("");
-    expect(main.statusObservedCount.tagName).toBe("SUB");
-    expect(main.statusNewIndicator.hidden).toBeTrue();
-    expect(main.statusObservedCount.hidden).toBeTrue();
-    expect(element.dataset.state).toBe("idle");
-    expect(element.dataset.running).toBe("false");
+    assert.equal(element.tagName, "STATUS-BAR-TILE");
+    assert.equal(element.classList.contains("status-bar-item"), true);
+    assert.notEqual(element.querySelector(".icon-tools.is-icon-only"), null);
+    assert.equal(element.getAttribute("role"), "button");
+    assert.ok(element.tabIndex === 0);
+    assert.equal(main.statusNewIndicator.tagName, "SUP");
+    assert.equal(main.statusNewIndicator.textContent, "");
+    assert.equal(main.statusObservedCount.tagName, "SUB");
+    assert.equal(main.statusNewIndicator.hidden, true);
+    assert.equal(main.statusObservedCount.hidden, true);
+    assert.equal(element.dataset.state, "idle");
+    assert.equal(element.dataset.running, "false");
     const commands = lumine.contextMenu.templateForElement(element).map((item) => item.command);
-    expect(commands.slice(0, 2)).toEqual(["tasks:toggle", "tasks:toggle-focus"]);
-    expect(commands).not.toContain("tasks:show-tasks");
-    expect(commands).not.toContain("tasks:toggle-panel");
-    expect(commands).not.toContain("tasks:refresh-targets");
-    expect(commands).not.toContain("tasks:refresh-tasks");
+    assert.deepEqual(commands.slice(0, 2), ["tasks:toggle", "tasks:toggle-focus"]);
+    assert.ok(!commands.includes("tasks:show-tasks"));
+    assert.ok(!commands.includes("tasks:toggle-panel"));
+    assert.ok(!commands.includes("tasks:refresh-targets"));
+    assert.ok(!commands.includes("tasks:refresh-tasks"));
   });
 
   it("adds only the focus shortcut and follows keymap overrides when reopened", () => {
@@ -101,104 +102,103 @@ describe("Shared Tasks status control", () => {
       return element;
     };
     const label = process.platform === "darwin" ? "⌥B" : "Alt+B";
-    expect(content().textContent).toBe(`${main.statusDescription} ${label}`);
-    expect(content().querySelector(".keystroke").textContent).toBe(label);
+    assert.equal(content().textContent, `${main.statusDescription} ${label}`);
+    assert.equal(content().querySelector(".keystroke").textContent, label);
     const keys = lumine.keymaps.add("tasks-status-tooltip-spec", {
       ".tasks-status": { "alt-b": "native!", "alt-shift-b": "tasks:toggle-focus" },
     });
     try {
-      expect(content().querySelector(".keystroke").textContent).toBe(
+      assert.equal(
+        content().querySelector(".keystroke").textContent,
         process.platform === "darwin" ? "⌥⇧B" : "Alt+Shift+B",
       );
     } finally {
       keys.dispose();
     }
-    expect(content().querySelector(".keystroke").textContent).toBe(label);
+    assert.equal(content().querySelector(".keystroke").textContent, label);
   });
 
-  it("dispatches toggle on click and hides the panel on another click without toggling focus", async () => {
-    const dispatch = spyOn(lumine.commands, "dispatch").and.callThrough();
+  it("dispatches toggle on click and hides the panel on another click without toggling focus", async (t) => {
+    const dispatch = t.mock.method(lumine.commands, "dispatch");
     const toggleCall = () =>
-      dispatch.calls
-        .all()
-        .filter((call) => call.args[1] === "tasks:toggle")
-        .at(-1);
-    const focus = spyOn(main, "toggleFocus").and.callThrough();
-    const select = spyOn(main, "selectTask").and.callThrough();
+      dispatch.mock.calls.filter((call) => call.arguments[1] === "tasks:toggle").at(-1);
+    const focus = t.mock.method(main, "toggleFocus");
+    const select = t.mock.method(main, "selectTask");
     main.statusElement.click();
-    await toggleCall().returnValue;
+    await toggleCall().result;
     const panel = main.ensurePanel();
-    expect(lumine.workspace.getBottomDock().isVisible()).toBeTrue();
-    expect(lumine.workspace.getBottomDock().getActivePaneItem()).toBe(panel);
+    assert.equal(lumine.workspace.getBottomDock().isVisible(), true);
+    assert.equal(lumine.workspace.getBottomDock().getActivePaneItem(), panel);
     main.statusElement.click();
-    await toggleCall().returnValue;
-    expect(lumine.workspace.getBottomDock().isVisible()).toBeFalse();
-    expect(focus).not.toHaveBeenCalled();
-    expect(select).not.toHaveBeenCalled();
-    expect(
+    await toggleCall().result;
+    assert.equal(lumine.workspace.getBottomDock().isVisible(), false);
+    assert.equal(focus.mock.callCount(), 0);
+    assert.equal(select.mock.callCount(), 0);
+    assert.equal(
       lumine.workspace
         .getBottomDock()
         .getPaneItems()
         .filter((item) => item === panel).length,
-    ).toBe(1);
+      1,
+    );
   });
 
   it("toggles the Tasks view through the two public visibility commands", async () => {
     const workspace = lumine.workspace.getElement();
-    expect(lumine.commands.canDispatch(workspace, "tasks:show-tasks")).toBeFalse();
-    expect(lumine.commands.canDispatch(workspace, "tasks:toggle-panel")).toBeFalse();
+    assert.equal(lumine.commands.canDispatch(workspace, "tasks:show-tasks"), false);
+    assert.equal(lumine.commands.canDispatch(workspace, "tasks:toggle-panel"), false);
     await lumine.commands.dispatch(workspace, "tasks:toggle");
     const panel = main.ensurePanel();
     const dock = lumine.workspace.getBottomDock();
-    expect(dock.getActivePaneItem()).toBe(panel);
-    expect(dock.isVisible()).toBeTrue();
+    assert.equal(dock.getActivePaneItem(), panel);
+    assert.equal(dock.isVisible(), true);
     await lumine.commands.dispatch(workspace, "tasks:toggle");
-    expect(dock.isVisible()).toBeFalse();
+    assert.equal(dock.isVisible(), false);
     await lumine.commands.dispatch(workspace, "tasks:toggle");
-    expect(main.ensurePanel()).toBe(panel);
-    expect(dock.isVisible()).toBeTrue();
+    assert.equal(main.ensurePanel(), panel);
+    assert.equal(dock.isVisible(), true);
   });
 
-  it("toggles focus with Alt+B between Tasks and the center editor without hiding the panel", async () => {
+  it("toggles focus with Alt+B between Tasks and the center editor without hiding the panel", async (t) => {
     const editor = await lumine.workspace.open(source);
     try {
-      const toggle = spyOn(main, "toggleFocus").and.callThrough();
+      const toggle = t.mock.method(main, "toggleFocus");
       lumine.keymaps.handleKeyboardEvent(
         lumine.keymaps.constructor.buildKeydownEvent("b", {
           alt: true,
           target: editor.getElement(),
         }),
       );
-      expect(toggle).toHaveBeenCalledTimes(1);
-      await toggle.calls.mostRecent().returnValue;
+      assert.equal(toggle.mock.callCount(), 1);
+      await toggle.mock.calls.at(-1).result;
       const panel = main.ensurePanel();
-      expect(panel.element.contains(document.activeElement)).toBeTrue();
+      assert.equal(panel.element.contains(document.activeElement), true);
       lumine.keymaps.handleKeyboardEvent(
         lumine.keymaps.constructor.buildKeydownEvent("b", {
           alt: true,
           target: panel.element,
         }),
       );
-      expect(toggle).toHaveBeenCalledTimes(2);
-      await toggle.calls.mostRecent().returnValue;
-      expect(editor.getElement().contains(document.activeElement)).toBeTrue();
-      expect(lumine.workspace.getBottomDock().isVisible()).toBeTrue();
+      assert.equal(toggle.mock.callCount(), 2);
+      await toggle.mock.calls.at(-1).result;
+      assert.equal(editor.getElement().contains(document.activeElement), true);
+      assert.equal(lumine.workspace.getBottomDock().isVisible(), true);
     } finally {
       editor.destroy();
     }
   });
 
-  it("dispatches toggle with Enter and Space", () => {
-    const dispatch = spyOn(lumine.commands, "dispatch").and.resolveTo();
+  it("dispatches toggle with Enter and Space", (t) => {
+    const dispatch = t.mock.method(lumine.commands, "dispatch", async () => {});
     for (const key of ["Enter", " "]) {
       const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
       main.statusElement.dispatchEvent(event);
-      expect(event.defaultPrevented).toBeTrue();
+      assert.equal(event.defaultPrevented, true);
     }
-    expect(dispatch).toHaveBeenCalledTimes(2);
-    for (const [target, command] of dispatch.calls.allArgs()) {
-      expect(target).toBe(main.statusElement);
-      expect(command).toBe("tasks:toggle");
+    assert.equal(dispatch.mock.callCount(), 2);
+    for (const [target, command] of dispatch.mock.calls.map((call) => call.arguments)) {
+      assert.equal(target, main.statusElement);
+      assert.equal(command, "tasks:toggle");
     }
   });
 
@@ -209,67 +209,69 @@ describe("Shared Tasks status control", () => {
     main.manager.setObserved({ providerId: "second", filePath: source }, true);
     const first = main.manager.run({ providerId: "first", filePath: source });
     const second = main.manager.run({ providerId: "second", filePath: source });
-    expect(main.statusElement.dataset.running).toBe("true");
+    assert.equal(main.statusElement.dataset.running, "true");
     await Promise.all([started(first), started(second)]);
-    expect(main.statusNewIndicator.hidden).toBeTrue();
-    expect(main.statusElement.dataset.state).toBe("idle");
-    expect(main.statusElement.dataset.observed).toBe("1");
-    expect(main.statusObservedCount.textContent).toBe("1");
-    expect(main.statusObservedCount.hidden).toBeFalse();
-    expect(main.statusElement.getAttribute("aria-label")).toContain(
-      "2 active tasks, 1 observed document",
+    assert.equal(main.statusNewIndicator.hidden, true);
+    assert.equal(main.statusElement.dataset.state, "idle");
+    assert.equal(main.statusElement.dataset.observed, "1");
+    assert.equal(main.statusObservedCount.textContent, "1");
+    assert.equal(main.statusObservedCount.hidden, false);
+    assert.ok(
+      main.statusElement.getAttribute("aria-label").includes("2 active tasks, 1 observed document"),
     );
-    expect(tiles().length).toBe(1);
+    assert.equal(tiles().length, 1);
     first.process.emit("close", 1, null);
     await first.completion;
-    expect(main.statusElement.dataset.new).toBe("1");
-    expect(main.statusElement.dataset.state).toBe("failed");
-    expect(main.statusElement.dataset.running).toBe("true");
+    assert.equal(main.statusElement.dataset.new, "1");
+    assert.equal(main.statusElement.dataset.state, "failed");
+    assert.equal(main.statusElement.dataset.running, "true");
     second.process.emit("close", 0, null);
     await second.completion;
-    expect(main.statusElement.dataset.new).toBe("2");
-    expect(main.statusElement.dataset.state).toBe("failed");
-    expect(main.statusElement.dataset.running).toBe("false");
-    expect(main.statusIcon.classList.contains("is-icon-only")).toBeTrue();
+    assert.equal(main.statusElement.dataset.new, "2");
+    assert.equal(main.statusElement.dataset.state, "failed");
+    assert.equal(main.statusElement.dataset.running, "false");
+    assert.equal(main.statusIcon.classList.contains("is-icon-only"), true);
     main.manager.clearObserved();
-    expect(main.statusElement.dataset.observed).toBe("0");
-    expect(main.statusObservedCount.hidden).toBeTrue();
+    assert.equal(main.statusElement.dataset.observed, "0");
+    assert.equal(main.statusObservedCount.hidden, true);
   });
 
   it("acknowledges all new logs when the history list opens and keeps retained failures neutral afterwards", async () => {
     provider("first");
     const iconColor = getComputedStyle(main.statusIcon).color;
     const passed = await complete();
-    expect(main.statusElement.dataset.state).toBe("passed");
+    assert.equal(main.statusElement.dataset.state, "passed");
     const passedColor = getComputedStyle(main.statusNewIndicator).color;
     const cancelled = main.manager.run({ providerId: "first", filePath: source });
     await started(cancelled);
     cancelled.stop();
     await cancelled.completion;
-    expect(main.statusElement.dataset.state).toBe("cancelled");
+    assert.equal(main.statusElement.dataset.state, "cancelled");
     const cancelledColor = getComputedStyle(main.statusNewIndicator).color;
-    expect(cancelledColor).not.toBe(passedColor);
+    assert.notEqual(cancelledColor, passedColor);
     const failed = await complete("first", 1);
-    expect(main.statusElement.dataset.new).toBe("3");
-    expect(main.statusElement.dataset.state).toBe("failed");
-    expect(getComputedStyle(main.statusNewIndicator).color).not.toBe(cancelledColor);
-    expect(getComputedStyle(main.statusIcon).color).toBe(iconColor);
-    expect(main.statusNewIndicator.textContent).toBe("3");
-    expect(main.statusElement.getAttribute("aria-label")).toContain(
-      "3 new logs: 1 failed, 1 cancelled, 1 passed.",
+    assert.equal(main.statusElement.dataset.new, "3");
+    assert.equal(main.statusElement.dataset.state, "failed");
+    assert.notEqual(getComputedStyle(main.statusNewIndicator).color, cancelledColor);
+    assert.equal(getComputedStyle(main.statusIcon).color, iconColor);
+    assert.equal(main.statusNewIndicator.textContent, "3");
+    assert.ok(
+      main.statusElement
+        .getAttribute("aria-label")
+        .includes("3 new logs: 1 failed, 1 cancelled, 1 passed."),
     );
     await main.ensurePanel().show();
-    expect(main.statusNewIndicator.hidden).toBeTrue();
-    expect(main.statusNewIndicator.textContent).toBe("");
-    expect(main.statusElement.dataset.state).toBe("idle");
-    expect(getComputedStyle(main.statusIcon).color).toBe(iconColor);
-    expect(main.manager.getJobs()).toEqual([passed, cancelled, failed]);
+    assert.equal(main.statusNewIndicator.hidden, true);
+    assert.equal(main.statusNewIndicator.textContent, "");
+    assert.equal(main.statusElement.dataset.state, "idle");
+    assert.equal(getComputedStyle(main.statusIcon).color, iconColor);
+    assert.deepEqual(main.manager.getJobs(), [passed, cancelled, failed]);
     main.panel.hide();
-    expect(main.statusElement.dataset.state).toBe("idle");
+    assert.equal(main.statusElement.dataset.state, "idle");
     main.manager.removeLog(passed.id);
-    expect(main.statusElement.dataset.state).toBe("idle");
-    expect(main.statusNewIndicator.hidden).toBeTrue();
-    expect(main.manager.getJobs()).toEqual([cancelled, failed]);
+    assert.equal(main.statusElement.dataset.state, "idle");
+    assert.equal(main.statusNewIndicator.hidden, true);
+    assert.deepEqual(main.manager.getJobs(), [cancelled, failed]);
   });
 
   it("reads only visible execution details and acknowledges the remaining results on Back", async () => {
@@ -282,48 +284,48 @@ describe("Shared Tasks status control", () => {
     const failed = await complete("first", 1);
     const originalLogs = [passed, cancelled, failed].map((job) => job.log.getText());
     const failedColor = getComputedStyle(main.statusNewIndicator).color;
-    expect(main.statusElement.dataset.new).toBe("3");
-    expect(main.statusElement.dataset.state).toBe("failed");
+    assert.equal(main.statusElement.dataset.new, "3");
+    assert.equal(main.statusElement.dataset.state, "failed");
 
     const panel = main.ensurePanel();
-    expect(panel.showJob(failed.id)).toBeTrue();
-    expect(main.isTasksPanelVisible()).toBeFalse();
-    expect(main.statusElement.dataset.new).toBe("3");
+    assert.equal(panel.showJob(failed.id), true);
+    assert.equal(main.isTasksPanelVisible(), false);
+    assert.equal(main.statusElement.dataset.new, "3");
     await panel.show();
 
-    expect(panel.getSelectedJob()).toBe(failed);
-    expect(main.statusElement.dataset.new).toBe("2");
-    expect(main.statusNewIndicator.textContent).toBe("2");
-    expect(main.statusElement.dataset.state).toBe("cancelled");
+    assert.equal(panel.getSelectedJob(), failed);
+    assert.equal(main.statusElement.dataset.new, "2");
+    assert.equal(main.statusNewIndicator.textContent, "2");
+    assert.equal(main.statusElement.dataset.state, "cancelled");
     const cancelledColor = getComputedStyle(main.statusNewIndicator).color;
-    expect(cancelledColor).not.toBe(failedColor);
+    assert.notEqual(cancelledColor, failedColor);
     panel.showJob(passed.id);
-    expect(main.statusElement.dataset.new).toBe("1");
-    expect(main.statusElement.dataset.state).toBe("cancelled");
+    assert.equal(main.statusElement.dataset.new, "1");
+    assert.equal(main.statusElement.dataset.state, "cancelled");
 
     const later = await complete("first", 1);
     const laterLog = later.log.getText();
-    expect(panel.getSelectedJob()).toBe(passed);
-    expect(main.statusElement.dataset.new).toBe("2");
-    expect(main.statusNewIndicator.textContent).toBe("2");
-    expect(main.statusElement.dataset.state).toBe("failed");
-    expect(getComputedStyle(main.statusNewIndicator).color).toBe(failedColor);
+    assert.equal(panel.getSelectedJob(), passed);
+    assert.equal(main.statusElement.dataset.new, "2");
+    assert.equal(main.statusNewIndicator.textContent, "2");
+    assert.equal(main.statusElement.dataset.state, "failed");
+    assert.equal(getComputedStyle(main.statusNewIndicator).color, failedColor);
     panel.showJob(cancelled.id);
-    expect(main.statusElement.dataset.new).toBe("1");
-    expect(main.statusElement.dataset.state).toBe("failed");
+    assert.equal(main.statusElement.dataset.new, "1");
+    assert.equal(main.statusElement.dataset.state, "failed");
 
     panel.backButton.click();
 
-    expect(panel.mode).toBe("list");
-    expect(main.statusElement.dataset.new).toBe("0");
-    expect(main.statusElement.dataset.state).toBe("idle");
-    expect(main.statusNewIndicator.hidden).toBeTrue();
-    expect(main.manager.getJobs()).toEqual([passed, cancelled, failed, later]);
-    expect(main.manager.getJobs().map((job) => job.log.getText())).toEqual([
-      ...originalLogs,
-      laterLog,
-    ]);
-    for (const job of main.manager.getJobs()) expect(job.log.destroyed).toBeFalse();
+    assert.equal(panel.mode, "list");
+    assert.equal(main.statusElement.dataset.new, "0");
+    assert.equal(main.statusElement.dataset.state, "idle");
+    assert.equal(main.statusNewIndicator.hidden, true);
+    assert.deepEqual(main.manager.getJobs(), [passed, cancelled, failed, later]);
+    assert.deepEqual(
+      main.manager.getJobs().map((job) => job.log.getText()),
+      [...originalLogs, laterLog],
+    );
+    for (const job of main.manager.getJobs()) assert.equal(job.log.destroyed, false);
   });
 
   it("acknowledges a restored visible history list without requiring panel focus", async () => {
@@ -333,8 +335,8 @@ describe("Shared Tasks status control", () => {
       const first = await complete("first", 1);
       const second = await complete();
       const panel = main.deserializeTasksPanel();
-      expect(panel.mode).toBe("list");
-      expect(main.statusElement.dataset.new).toBe("2");
+      assert.equal(panel.mode, "list");
+      assert.equal(main.statusElement.dataset.new, "2");
 
       await lumine.workspace.open(panel, {
         location: "bottom",
@@ -344,25 +346,25 @@ describe("Shared Tasks status control", () => {
       lumine.workspace.getBottomDock().show();
       editor.getElement().focus();
 
-      expect(main.isTasksPanelVisible()).toBeTrue();
-      expect(panel.element.contains(document.activeElement)).toBeFalse();
-      expect(main.statusElement.dataset.new).toBe("0");
-      expect(main.statusNewIndicator.hidden).toBeTrue();
-      expect(main.manager.getJobs()).toEqual([first, second]);
+      assert.equal(main.isTasksPanelVisible(), true);
+      assert.equal(panel.element.contains(document.activeElement), false);
+      assert.equal(main.statusElement.dataset.new, "0");
+      assert.equal(main.statusNewIndicator.hidden, true);
+      assert.deepEqual(main.manager.getJobs(), [first, second]);
     } finally {
       editor.destroy();
     }
   });
 
-  it("clears completed logs from the status menu without creating a panel or stopping active work", async () => {
+  it("clears completed logs from the status menu without creating a panel or stopping active work", async (t) => {
     provider("first");
     const dock = lumine.workspace.getBottomDock();
     dock.hide();
-    const ensurePanel = spyOn(main, "ensurePanel").and.callThrough();
+    const ensurePanel = t.mock.method(main, "ensurePanel");
     const command = "tasks:clear-logs";
     const menu = lumine.contextMenu.templateForElement(main.statusElement);
-    expect(menu.find((item) => item.command === command).label).toBe("Clear All Logs");
-    expect(lumine.commands.canDispatch(main.statusElement, command)).toBeFalse();
+    assert.equal(menu.find((item) => item.command === command).label, "Clear All Logs");
+    assert.equal(lumine.commands.canDispatch(main.statusElement, command), false);
     const passed = await complete();
     const failed = await complete("first", 1);
     const cancelled = main.manager.run({ providerId: "first", filePath: source });
@@ -391,21 +393,27 @@ describe("Shared Tasks status control", () => {
         () => Boolean(releaseCollection),
         "the result collector to wait",
       );
-      expect(active.map((job) => job.state)).toEqual(["preparing", "running", "collecting"]);
-      expect(lumine.commands.canDispatch(main.statusElement, command)).toBeTrue();
-      expect(main.statusElement.dataset.new).toBe("3");
+      assert.deepEqual(
+        active.map((job) => job.state),
+        ["preparing", "running", "collecting"],
+      );
+      assert.equal(lumine.commands.canDispatch(main.statusElement, command), true);
+      assert.equal(main.statusElement.dataset.new, "3");
 
       await lumine.commands.dispatch(main.statusElement, command);
 
-      expect(main.manager.getJobs()).toEqual(active);
-      for (const job of [passed, failed, cancelled]) expect(job.log.destroyed).toBeTrue();
-      expect(active.map((job) => job.state)).toEqual(["preparing", "running", "collecting"]);
-      expect(lumine.commands.canDispatch(main.statusElement, command)).toBeFalse();
-      expect(main.statusNewIndicator.hidden).toBeTrue();
-      expect(main.statusElement.dataset.running).toBe("true");
-      expect(main.panel).toBeNull();
-      expect(ensurePanel).not.toHaveBeenCalled();
-      expect(dock.isVisible()).toBeFalse();
+      assert.deepEqual(main.manager.getJobs(), active);
+      for (const job of [passed, failed, cancelled]) assert.equal(job.log.destroyed, true);
+      assert.deepEqual(
+        active.map((job) => job.state),
+        ["preparing", "running", "collecting"],
+      );
+      assert.equal(lumine.commands.canDispatch(main.statusElement, command), false);
+      assert.equal(main.statusNewIndicator.hidden, true);
+      assert.equal(main.statusElement.dataset.running, "true");
+      assert.equal(main.panel, null);
+      assert.equal(ensurePanel.mock.callCount(), 0);
+      assert.equal(dock.isVisible(), false);
     } finally {
       main.manager.stopAll();
       releasePreparation?.({ cmd: "fixture", cwd: directory, args: [] });
@@ -414,45 +422,45 @@ describe("Shared Tasks status control", () => {
     }
   });
 
-  it("keeps service-started provider results in the background", async () => {
+  it("keeps service-started provider results in the background", async (t) => {
     provider("first");
-    const ensurePanel = spyOn(main, "ensurePanel").and.callThrough();
+    const ensurePanel = t.mock.method(main, "ensurePanel");
     const job = await complete("first", 1);
-    expect(ensurePanel).not.toHaveBeenCalled();
-    expect(main.isTasksPanelVisible()).toBeFalse();
-    expect(main.statusElement.dataset.new).toBe("1");
-    expect(main.statusElement.dataset.state).toBe("failed");
-    expect(main.manager.getJobs()).toEqual([job]);
+    assert.equal(ensurePanel.mock.callCount(), 0);
+    assert.equal(main.isTasksPanelVisible(), false);
+    assert.equal(main.statusElement.dataset.new, "1");
+    assert.equal(main.statusElement.dataset.state, "failed");
+    assert.deepEqual(main.manager.getJobs(), [job]);
   });
 
-  it("keeps external observed-file changes in the background", async () => {
+  it("keeps external observed-file changes in the background", async (t) => {
     provider("first");
     const handles = [];
     const watchFile = lumine.fileWatchClient.watchFile.bind(lumine.fileWatchClient);
-    spyOn(lumine.fileWatchClient, "watchFile").and.callFake((filePath) => {
+    t.mock.method(lumine.fileWatchClient, "watchFile", (filePath) => {
       const handle = watchFile(filePath);
       if (filePath === source) handles.push(handle);
       return handle;
     });
     main.manager.setObserved({ providerId: "first", filePath: source }, true);
-    expect(handles.length).toBe(1);
+    assert.equal(handles.length, 1);
     await handles[0].ready;
     await main.manager.observed.get(main.manager.key("first", source)).observation.ready;
-    const ensurePanel = spyOn(main, "ensurePanel").and.callThrough();
+    const ensurePanel = t.mock.method(main, "ensurePanel");
     fs.writeFileSync(source, "changed externally\n");
     await window.conditionPromise(() => children.length === 1, "an observed build to start");
     const [job] = main.manager.getJobs();
-    expect(job.reason).toBe("save");
-    expect(main.statusElement.dataset.running).toBe("true");
-    expect(ensurePanel).not.toHaveBeenCalled();
+    assert.equal(job.reason, "save");
+    assert.equal(main.statusElement.dataset.running, "true");
+    assert.equal(ensurePanel.mock.callCount(), 0);
     children[0].emit("close", 1, null);
     await job.completion;
-    expect(ensurePanel).not.toHaveBeenCalled();
-    expect(main.isTasksPanelVisible()).toBeFalse();
-    expect(main.statusElement.dataset.new).toBe("1");
-    expect(main.statusElement.dataset.state).toBe("failed");
-    expect(main.statusObservedCount.textContent).toBe("1");
-    expect(main.manager.getJobs()).toEqual([job]);
+    assert.equal(ensurePanel.mock.callCount(), 0);
+    assert.equal(main.isTasksPanelVisible(), false);
+    assert.equal(main.statusElement.dataset.new, "1");
+    assert.equal(main.statusElement.dataset.state, "failed");
+    assert.equal(main.statusObservedCount.textContent, "1");
+    assert.deepEqual(main.manager.getJobs(), [job]);
   });
 
   it("shows no new-log color or count for completions while the history list is visible", async () => {
@@ -460,14 +468,14 @@ describe("Shared Tasks status control", () => {
     await main.ensurePanel().show();
     const failed = await complete("first", 1);
     const passed = await complete();
-    expect(main.manager.getJobs()).toEqual([failed, passed]);
-    expect(main.statusElement.dataset.state).toBe("idle");
-    expect(main.statusNewIndicator.hidden).toBeTrue();
-    expect(main.statusElement.dataset.running).toBe("false");
+    assert.deepEqual(main.manager.getJobs(), [failed, passed]);
+    assert.equal(main.statusElement.dataset.state, "idle");
+    assert.equal(main.statusNewIndicator.hidden, true);
+    assert.equal(main.statusElement.dataset.running, "false");
     main.panel.hide();
     await complete();
-    expect(main.statusElement.dataset.new).toBe("1");
-    expect(main.statusElement.dataset.state).toBe("passed");
+    assert.equal(main.statusElement.dataset.new, "1");
+    assert.equal(main.statusElement.dataset.state, "passed");
   });
 
   it("counts a cancelled completion once and does not count individual output chunks", async () => {
@@ -476,16 +484,16 @@ describe("Shared Tasks status control", () => {
     await started(job);
     children[0].stdout.emit("data", Buffer.from("one"));
     children[0].stdout.emit("data", Buffer.from("two"));
-    expect(main.statusNewIndicator.hidden).toBeTrue();
-    expect(main.statusElement.dataset.running).toBe("true");
+    assert.equal(main.statusNewIndicator.hidden, true);
+    assert.equal(main.statusElement.dataset.running, "true");
     job.stop();
     await job.completion;
-    expect(main.statusElement.dataset.new).toBe("1");
-    expect(main.statusElement.dataset.state).toBe("cancelled");
-    expect(main.statusElement.dataset.running).toBe("false");
+    assert.equal(main.statusElement.dataset.new, "1");
+    assert.equal(main.statusElement.dataset.state, "cancelled");
+    assert.equal(main.statusElement.dataset.running, "false");
     main.manager.removeLog(job.id);
-    expect(main.statusNewIndicator.hidden).toBeTrue();
-    expect(main.statusElement.dataset.state).toBe("idle");
+    assert.equal(main.statusNewIndicator.hidden, true);
+    assert.equal(main.statusElement.dataset.state, "idle");
   });
 
   it("acknowledges new logs when returning to the Tasks tab in an already open dock", async () => {
@@ -501,13 +509,13 @@ describe("Shared Tasks status control", () => {
     };
     await lumine.workspace.open(other, { location: "bottom", activatePane: false });
     try {
-      expect(lumine.workspace.getBottomDock().isVisible()).toBeTrue();
-      expect(main.isTasksPanelVisible()).toBeFalse();
+      assert.equal(lumine.workspace.getBottomDock().isVisible(), true);
+      assert.equal(main.isTasksPanelVisible(), false);
       await complete("first", 1);
-      expect(main.statusElement.dataset.new).toBe("1");
+      assert.equal(main.statusElement.dataset.new, "1");
       lumine.workspace.paneForItem(panel).activateItem(panel);
-      expect(main.statusNewIndicator.hidden).toBeTrue();
-      expect(main.statusElement.dataset.state).toBe("idle");
+      assert.equal(main.statusNewIndicator.hidden, true);
+      assert.equal(main.statusElement.dataset.state, "idle");
     } finally {
       await lumine.workspace.paneForItem(other)?.destroyItem(other, true);
     }
@@ -526,11 +534,11 @@ describe("Shared Tasks status control", () => {
     const otherPane = lumine.workspace.paneForItem(main.panel).splitRight({ items: [other] });
     otherPane.activate();
     try {
-      expect(lumine.workspace.getBottomDock().getActivePaneItem()).toBe(other);
-      expect(main.isTasksPanelVisible()).toBeTrue();
+      assert.equal(lumine.workspace.getBottomDock().getActivePaneItem(), other);
+      assert.equal(main.isTasksPanelVisible(), true);
       await complete("first", 1);
-      expect(main.statusNewIndicator.hidden).toBeTrue();
-      expect(main.statusElement.dataset.state).toBe("idle");
+      assert.equal(main.statusNewIndicator.hidden, true);
+      assert.equal(main.statusElement.dataset.state, "idle");
     } finally {
       otherPane.destroy();
     }
@@ -543,8 +551,8 @@ describe("Shared Tasks status control", () => {
     const panel = main.ensurePanel();
     panel.showJob(first.id);
     await panel.show();
-    expect(main.statusElement.dataset.new).toBe("1");
-    expect(main.statusElement.dataset.state).toBe("passed");
+    assert.equal(main.statusElement.dataset.new, "1");
+    assert.equal(main.statusElement.dataset.state, "passed");
     const otherElement = document.createElement("div");
     const other = {
       getTitle: () => "Other",
@@ -555,18 +563,18 @@ describe("Shared Tasks status control", () => {
     const otherPane = lumine.workspace.paneForItem(panel).splitRight({ items: [other] });
     otherPane.activate();
     try {
-      expect(main.isTasksPanelVisible()).toBeTrue();
-      expect(lumine.workspace.getBottomDock().getActivePaneItem()).toBe(other);
+      assert.equal(main.isTasksPanelVisible(), true);
+      assert.equal(lumine.workspace.getBottomDock().getActivePaneItem(), other);
 
       panel.showJob(second.id);
 
-      expect(lumine.workspace.getBottomDock().getActivePaneItem()).toBe(other);
-      expect(main.statusNewIndicator.hidden).toBeTrue();
+      assert.equal(lumine.workspace.getBottomDock().getActivePaneItem(), other);
+      assert.equal(main.statusNewIndicator.hidden, true);
       const later = await complete("first", 1);
-      expect(panel.getSelectedJob()).toBe(second);
-      expect(main.statusElement.dataset.new).toBe("1");
-      expect(main.statusElement.dataset.state).toBe("failed");
-      expect(main.manager.getJobs()).toEqual([first, second, later]);
+      assert.equal(panel.getSelectedJob(), second);
+      assert.equal(main.statusElement.dataset.new, "1");
+      assert.equal(main.statusElement.dataset.state, "failed");
+      assert.deepEqual(main.manager.getJobs(), [first, second, later]);
     } finally {
       otherPane.destroy();
     }
@@ -575,22 +583,28 @@ describe("Shared Tasks status control", () => {
   it("keeps its icon when disabled and re-enabled without registering another tile", () => {
     const element = main.statusElement;
     lumine.config.set("tasks.statusBar", false);
-    expect(tiles().length).toBe(0);
+    assert.ok(tiles().length === 0);
     lumine.config.set("tasks.statusBar", true);
-    expect(tiles().map((tile) => tile.getItem())).toEqual([element]);
+    assert.deepEqual(
+      tiles().map((tile) => tile.getItem()),
+      [element],
+    );
   });
 
-  it("leaves old icon callbacks inert after a new activation starts", async () => {
+  it("leaves old icon callbacks inert after a new activation starts", async (t) => {
     const oldElement = main.statusElement;
     await lumine.packages.deactivatePackage("tasks");
     main = (await lumine.packages.activatePackage("tasks")).mainModule;
-    const dispatch = spyOn(lumine.commands, "dispatch").and.resolveTo();
+    const dispatch = t.mock.method(lumine.commands, "dispatch", async () => {});
     oldElement.click();
     oldElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    expect(dispatch).not.toHaveBeenCalled();
+    assert.equal(dispatch.mock.callCount(), 0);
     main.statusElement.click();
-    expect(dispatch).toHaveBeenCalledOnceWith(main.statusElement, "tasks:toggle");
-    expect(tiles().length).toBe(1);
+    assert.deepEqual(
+      dispatch.mock.calls.map((call) => call.arguments),
+      [[main.statusElement, "tasks:toggle"]],
+    );
+    assert.equal(tiles().length, 1);
   });
 
   it("targets the focused history row when a workspace action is dispatched", async () => {
@@ -607,14 +621,14 @@ describe("Shared Tasks status control", () => {
     await panel.show();
     const firstRow = panel.rows.get(first.id).element;
     const secondRow = panel.rows.get(second.id).element;
-    expect(lumine.commands.canDispatch(firstRow, "tasks:stop")).toBeFalse();
-    expect(lumine.commands.canDispatch(secondRow, "tasks:stop")).toBeTrue();
-    expect(lumine.commands.canDispatch(firstRow, "tasks:clear")).toBeFalse();
-    expect(lumine.commands.canDispatch(firstRow, "tasks:clear-log")).toBeFalse();
-    expect(first.log.getText()).toContain("first output");
-    expect(second.log.getText()).toContain("second output");
+    assert.equal(lumine.commands.canDispatch(firstRow, "tasks:stop"), false);
+    assert.equal(lumine.commands.canDispatch(secondRow, "tasks:stop"), true);
+    assert.equal(lumine.commands.canDispatch(firstRow, "tasks:clear"), false);
+    assert.equal(lumine.commands.canDispatch(firstRow, "tasks:clear-log"), false);
+    assert.ok(first.log.getText().includes("first output"));
+    assert.ok(second.log.getText().includes("second output"));
     lumine.commands.dispatch(secondRow, "tasks:stop");
     await second.completion;
-    expect(second.state).toBe("cancelled");
+    assert.equal(second.state, "cancelled");
   });
 });

@@ -1,3 +1,5 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("node:fs/promises"),
   os = require("node:os"),
   path = require("node:path");
@@ -5,7 +7,6 @@ const fs = require("node:fs/promises"),
 describe("Tasks working directory placeholders", () => {
   let directory, editor, main;
   beforeEach(async () => {
-    jasmine.useRealClock();
     directory = await fs.mkdtemp(path.join(os.tmpdir(), "tasks-cwd-owned-"));
     await fs.mkdir(path.join(directory, "source"));
     await fs.mkdir(path.join(directory, ".lumine"));
@@ -46,10 +47,10 @@ describe("Tasks working directory placeholders", () => {
       await main.refreshTargets();
       const job = await main.runTarget(main.targets[0]);
       await job.completion;
-      expect(job.state).toBe("passed");
+      assert.equal(job.state, "passed");
       const actual = job.stdout;
       if (job.code === 0) {
-        expect(await fs.realpath(actual)).toBe(await fs.realpath(path.join(directory, expected)));
+        assert.equal(await fs.realpath(actual), await fs.realpath(path.join(directory, expected)));
       }
     });
   }

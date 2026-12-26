@@ -1,3 +1,6 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -6,8 +9,7 @@ const { ipcRenderer } = require("electron");
 describe("Tasks workspace integration", () => {
   let main, directory, editor, previousPaths, previousWorkspaceHeight;
   beforeEach(async () => {
-    jasmine.useRealClock();
-    jasmine.attachToDOM(lumine.workspace.getElement());
+    globalThis.attachToDOM(lumine.workspace.getElement());
     previousWorkspaceHeight = lumine.workspace.getElement().style.height;
     if (lumine.packages.isPackageActive("tasks")) await lumine.packages.deactivatePackage("tasks");
     directory = fs.mkdtempSync(path.join(os.tmpdir(), "tasks-tasks-"));
@@ -90,35 +92,35 @@ describe("Tasks workspace integration", () => {
     await first.completion;
     const second = await main.runTarget(main.targets[1]);
     await second.completion;
-    expect(first.stdout).toBe("one");
-    expect(second.stdout).toBe("two");
-    expect(first.name).toBe("First");
-    expect(second.name).toBe("Second");
-    expect(main.manager.getLogs()).toEqual([second, first]);
+    assert.equal(first.stdout, "one");
+    assert.equal(second.stdout, "two");
+    assert.equal(first.name, "First");
+    assert.equal(second.name, "Second");
+    assert.deepEqual(main.manager.getLogs(), [second, first]);
     const panel = main.ensurePanel();
-    expect(panel.mode).toBe("list");
+    assert.equal(panel.mode, "list");
     panel.selectJob(second);
-    expect(panel.getSelectedJob()).toBe(second);
+    assert.equal(panel.getSelectedJob(), second);
   });
 
   it("runs the confirmed native-picker task immediately without a remembered default", async () => {
     await configure([target("First", "one"), target("Second", "two")]);
     await lumine.commands.dispatch(lumine.workspace.getElement(), "tasks:run-task");
-    expect(main.manager.getJobs()).toEqual([]);
-    expect(main.selectListHost.isVisible()).toBe(true);
+    assert.deepEqual(main.manager.getJobs(), []);
+    assert.equal(main.selectListHost.isVisible(), true);
     const picker = main.selectListHost.getModel();
     const chosen = main.targets.find((entry) => entry.name === "Second");
     await picker.selectItemById(chosen.id);
     await picker.confirmSelection();
     const jobs = main.manager.getJobs();
-    expect(jobs.length).toBe(1);
+    assert.equal(jobs.length, 1);
     await jobs[0].completion;
-    expect(jobs[0].name).toBe("Second");
-    expect(jobs[0].stdout).toBe("two");
-    expect(main.selectListHost.isVisible()).toBe(false);
+    assert.equal(jobs[0].name, "Second");
+    assert.equal(jobs[0].stdout, "two");
+    assert.equal(main.selectListHost.isVisible(), false);
     await lumine.commands.dispatch(lumine.workspace.getElement(), "tasks:run-task");
-    expect(main.selectListHost.isVisible()).toBe(true);
-    expect(main.manager.getJobs()).toEqual(jobs);
+    assert.equal(main.selectListHost.isVisible(), true);
+    assert.deepEqual(main.manager.getJobs(), jobs);
   });
 
   it("opens the task picker from the history Run icon and starts only the confirmed task", async () => {
@@ -131,20 +133,20 @@ describe("Tasks workspace integration", () => {
         main.selectListHost?.isVisible() && main.selectListHost.getModel().getItems().length === 2,
       "the task picker to load its choices",
     );
-    expect(main.manager.getJobs()).toEqual([]);
-    expect(panel.list.children.length).toBe(0);
+    assert.deepEqual(main.manager.getJobs(), []);
+    assert.ok(panel.list.children.length === 0);
     const picker = main.selectListHost.getModel();
     const chosen = main.targets.find((entry) => entry.name === "Second");
     await picker.selectItemById(chosen.id);
     await picker.confirmSelection();
     const [job] = main.manager.getJobs();
     await job.completion;
-    expect(job.stdout).toBe("two");
-    expect(panel.list.children.length).toBe(1);
-    expect(panel.mode).toBe("list");
+    assert.equal(job.stdout, "two");
+    assert.equal(panel.list.children.length, 1);
+    assert.equal(panel.mode, "list");
   });
 
-  it("runs a confirmed picker task without opening Tasks or moving focus from its source", async () => {
+  it("runs a confirmed picker task without opening Tasks or moving focus from its source", async (t) => {
     await configure([
       {
         name: "Failure",
@@ -155,26 +157,26 @@ describe("Tasks workspace integration", () => {
     const dock = lumine.workspace.getBottomDock();
     dock.hide();
     editor.getElement().focus();
-    const ensurePanel = spyOn(main, "ensurePanel").and.callThrough();
+    const ensurePanel = t.mock.method(main, "ensurePanel");
     await main.selectTask();
     const picker = main.selectListHost.getModel();
     await picker.selectItemById(main.targets[0].id);
     await picker.confirmSelection();
     const [job] = main.manager.getJobs();
-    expect(main.selectListHost.isVisible()).toBeFalse();
-    expect(dock.isVisible()).toBeFalse();
-    expect(ensurePanel).not.toHaveBeenCalled();
+    assert.equal(main.selectListHost.isVisible(), false);
+    assert.equal(dock.isVisible(), false);
+    assert.equal(ensurePanel.mock.callCount(), 0);
     await job.completion;
-    expect(job.state).toBe("failed");
-    expect(main.isTasksPanelVisible()).toBeFalse();
-    expect(ensurePanel).not.toHaveBeenCalled();
-    expect(main.statusElement.dataset.new).toBe("1");
-    expect(main.statusNewIndicator.hidden).toBeFalse();
+    assert.equal(job.state, "failed");
+    assert.equal(main.isTasksPanelVisible(), false);
+    assert.equal(ensurePanel.mock.callCount(), 0);
+    assert.equal(main.statusElement.dataset.new, "1");
+    assert.equal(main.statusNewIndicator.hidden, false);
     await window.conditionPromise(
       () => editor.getElement().contains(document.activeElement),
       "focus to return to the source after confirming the task",
     );
-    expect(main.manager.getJobs()).toEqual([job]);
+    assert.deepEqual(main.manager.getJobs(), [job]);
   });
 
   it("returns pointer-opened pickers to the source without a keyboard ring on their icons", async () => {
@@ -192,10 +194,10 @@ describe("Tasks workspace integration", () => {
         () => !getHost().isVisible() && editor.getElement().contains(document.activeElement),
         "focus to return to the source after closing a pointer-opened picker",
       );
-      expect(button.matches(":focus")).toBeFalse();
-      expect(button.matches(":focus-visible")).toBeFalse();
+      assert.equal(button.matches(":focus"), false);
+      assert.equal(button.matches(":focus-visible"), false);
     }
-    expect(main.manager.getJobs()).toEqual([]);
+    assert.deepEqual(main.manager.getJobs(), []);
   });
 
   it("preserves keyboard focus and native activation on the picker icons", async () => {
@@ -206,7 +208,7 @@ describe("Tasks workspace integration", () => {
       [panel.observedButton, () => main.observedList?.selectListHost, "Enter"],
     ]) {
       button.focus();
-      expect(document.activeElement).toBe(button);
+      assert.equal(document.activeElement, button);
       await nativeKey(key);
       await window.conditionPromise(
         () => getHost()?.isVisible(),
@@ -218,9 +220,9 @@ describe("Tasks workspace integration", () => {
         () => !getHost().isVisible() && document.activeElement === button,
         "focus to return to the keyboard-activated picker icon",
       );
-      expect(button.matches(":focus-visible")).toBeTrue();
+      assert.equal(button.matches(":focus-visible"), true);
     }
-    expect(main.manager.getJobs()).toEqual([]);
+    assert.deepEqual(main.manager.getJobs(), []);
   });
 
   it("runs independent targets from one project at the same time", async () => {
@@ -231,9 +233,9 @@ describe("Tasks workspace integration", () => {
     const watch = await main.runTarget(main.targets[0]);
     const tests = await main.runTarget(main.targets[1]);
     await tests.completion;
-    expect(tests).not.toBe(watch);
-    expect(tests.stdout).toBe("checked");
-    expect(main.isActive(watch)).toBeTrue();
+    assert.notEqual(tests, watch);
+    assert.equal(tests.stdout, "checked");
+    assert.equal(main.isActive(watch), true);
     watch.stop();
     await watch.completion;
   });
@@ -276,23 +278,26 @@ describe("Tasks workspace integration", () => {
     ]);
     const first = await main.runTarget(main.targets[0]);
     await window.conditionPromise(() => fs.existsSync(pdf), "the first writer to start");
-    expect(first.artifacts).toEqual([
+    assert.deepEqual(first.artifacts, [
       { path: pdf, kind: "pdf", sourcePath: path.join(directory, ".lumine", "tasks.json") },
     ]);
-    expect(first.plan.artifactScope).toBeUndefined();
+    assert.equal(first.plan.artifactScope, undefined);
     const second = await main.runTarget(main.targets[1]);
     const independent = await main.runTarget(main.targets[2]);
     try {
-      expect((await independent.completion).state).toBe("passed");
-      expect(second.state).toBe("preparing");
-      expect(fs.readFileSync(pdf, "utf8")).toBe("render started\n");
+      assert.equal((await independent.completion).state, "passed");
+      assert.equal(second.state, "preparing");
+      assert.equal(fs.readFileSync(pdf, "utf8"), "render started\n");
     } finally {
       fs.writeFileSync(release, "");
     }
-    expect((await first.completion).state).toBe("passed");
-    expect((await second.completion).state).toBe("passed");
-    expect(fs.readFileSync(pdf, "utf8")).toBe("render started\nrender finished\nappend finished\n");
-    expect(main.manager.getArtifactTarget(pdf)).toBeNull();
+    assert.equal((await first.completion).state, "passed");
+    assert.equal((await second.completion).state, "passed");
+    assert.equal(
+      fs.readFileSync(pdf, "utf8"),
+      "render started\nrender finished\nappend finished\n",
+    );
+    assert.equal(main.manager.getArtifactTarget(pdf), null);
   });
 
   it("keeps compiler reservations and limits activity to the configured artifacts when possible", async () => {
@@ -325,14 +330,14 @@ describe("Tasks workspace integration", () => {
         },
       ]);
       const exact = await main.runTarget(main.targets[0]);
-      expect((await exact.completion).state).toBe("passed");
-      expect(exact.plan.outputLocks).toEqual([configClaim, compilerClaim]);
-      expect(exact.plan.artifactScope).toBeUndefined();
-      expect(main.manager.getArtifactTarget(pdf)).toEqual(owner);
+      assert.equal((await exact.completion).state, "passed");
+      assert.deepEqual(exact.plan.outputLocks, [configClaim, compilerClaim]);
+      assert.equal(exact.plan.artifactScope, undefined);
+      assert.deepEqual(main.manager.getArtifactTarget(pdf), owner);
       for (const output of main.targets.slice(1)) {
         const job = await main.runTarget(output);
-        expect((await job.completion).state).toBe("passed");
-        expect(job.plan.artifactScope).toBe("profile");
+        assert.equal((await job.completion).state, "passed");
+        assert.equal(job.plan.artifactScope, "profile");
       }
     } finally {
       registration.dispose();
@@ -359,18 +364,18 @@ describe("Tasks workspace integration", () => {
     ]);
     const duplicate = main.runTarget(main.targets[0]);
     const job = await first;
-    expect(await duplicate).toBe(job);
+    assert.equal(await duplicate, job);
     await job.completion;
-    expect(job.stdout).toBe("first");
+    assert.equal(job.stdout, "first");
   });
 
   it("rejects target command collisions and retires the previous configuration commands", async () => {
     await configure([{ ...target("Custom", "custom"), commandName: "tasks:custom-task" }]);
     const element = lumine.workspace.getElement();
-    expect(lumine.commands.canDispatch(element, "tasks:custom-task")).toBeTrue();
+    assert.equal(lumine.commands.canDispatch(element, "tasks:custom-task"), true);
     await configure([{ ...target("Reserved", "bad"), commandName: "tasks:stop" }]);
-    expect(main.targets).toEqual([]);
-    expect(lumine.commands.canDispatch(element, "tasks:custom-task")).toBeFalse();
+    assert.deepEqual(main.targets, []);
+    assert.equal(lumine.commands.canDispatch(element, "tasks:custom-task"), false);
   });
 
   it("keeps an explicitly dispatched target and substitutions while its editor save waits", async () => {
@@ -404,15 +409,15 @@ describe("Tasks workspace integration", () => {
       release();
       const job = await pending;
       await job.completion;
-      expect(job.name).toBe("Snapshot");
-      expect(job.stdout).toBe(editor.getPath());
+      assert.equal(job.name, "Snapshot");
+      assert.equal(job.stdout, editor.getPath());
     } finally {
       release();
       lease.dispose();
     }
   });
 
-  it("keeps pending source saves owned by the activation that requested them", async () => {
+  it("keeps pending source saves owned by the activation that requested them", async (t) => {
     await configure([target("Saved", "saved")]);
     lumine.config.set("tasks.saveOnBuild", true);
     editor.setText("modified");
@@ -423,7 +428,14 @@ describe("Tasks workspace integration", () => {
     const currentSave = new Promise((resolve) => {
       releaseCurrent = resolve;
     });
-    spyOn(editor, "save").and.returnValues(oldSave, currentSave);
+    t.mock.method(
+      editor,
+      "save",
+      (
+        (values) => () =>
+          values.shift()
+      )([oldSave, currentSave]),
+    );
     const retiredManager = main.manager;
     const stale = main.runTarget(main.targets[0]);
     await lumine.packages.deactivatePackage("tasks");
@@ -437,23 +449,23 @@ describe("Tasks workspace integration", () => {
     });
     try {
       releaseOld();
-      expect(await stale).toBeNull();
-      expect(retiredManager.getJobs()).toEqual([]);
-      expect(currentManager.getJobs()).toEqual([]);
-      expect(currentSettled).toBe(false);
+      assert.equal(await stale, null);
+      assert.deepEqual(retiredManager.getJobs(), []);
+      assert.deepEqual(currentManager.getJobs(), []);
+      assert.equal(currentSettled, false);
       releaseCurrent();
       const job = await pending;
       await job.completion;
-      expect(job.state).toBe("passed");
-      expect(job.stdout).toBe("saved");
-      expect(currentManager.getJobs()).toEqual([job]);
+      assert.equal(job.state, "passed");
+      assert.equal(job.stdout, "saved");
+      assert.deepEqual(currentManager.getJobs(), [job]);
     } finally {
       releaseOld();
       releaseCurrent();
     }
   });
 
-  it("shares one pre-build write across split views and concurrent targets", async () => {
+  it("shares one pre-build write across split views and concurrent targets", async (t) => {
     await configure([target("One", "one"), target("Two", "two")]);
     lumine.config.set("tasks.saveOnBuild", true);
     const split = editor.copy();
@@ -461,43 +473,57 @@ describe("Tasks workspace integration", () => {
     const buffer = editor.getBuffer();
     editor.setText("modified");
     const writing = Promise.withResolvers();
-    const save = spyOn(buffer, "save").and.returnValue(writing.promise);
-    const run = spyOn(main.manager, "run").and.returnValue("started");
+    const save = t.mock.method(
+      buffer,
+      "save",
+      (
+        (value) => () =>
+          value
+      )(writing.promise),
+    );
+    const run = t.mock.method(main.manager, "run", () => "started");
     const pending = main.targets.map((task) => main.runTarget(task));
     try {
-      expect(save).toHaveBeenCalledTimes(1);
-      expect(run).not.toHaveBeenCalled();
+      assert.equal(save.mock.callCount(), 1);
+      assert.equal(run.mock.callCount(), 0);
       split.destroy();
       writing.resolve();
-      expect(await Promise.all(pending)).toEqual(["started", "started"]);
-      expect(save).toHaveBeenCalledTimes(1);
+      assert.deepEqual(await Promise.all(pending), ["started", "started"]);
+      assert.equal(save.mock.callCount(), 1);
     } finally {
       writing.resolve();
       if (!split.isDestroyed()) split.destroy();
     }
   });
 
-  it("rejects a project plan if its source moves while a different file is being saved", async () => {
+  it("rejects a project plan if its source moves while a different file is being saved", async (t) => {
     await configure([{ name: "Run", cmd: "node", args: ["{FILE_ACTIVE}"] }]);
     const otherPath = path.join(directory, "second.txt");
     fs.writeFileSync(otherPath, "old");
     const other = await lumine.workspace.open(otherPath, { activateItem: false });
     other.setText("modified");
     const writing = Promise.withResolvers();
-    const save = spyOn(other, "save").and.returnValue(writing.promise);
-    const run = spyOn(main.manager, "run");
+    const save = t.mock.method(
+      other,
+      "save",
+      (
+        (value) => () =>
+          value
+      )(writing.promise),
+    );
+    const run = t.mock.method(main.manager, "run", () => {});
     lumine.config.set("tasks.saveOnBuild", true);
     const pending = main.runTarget(main.targets[0], { editor });
-    expect(save).toHaveBeenCalledTimes(1);
+    assert.equal(save.mock.callCount(), 1);
     const previous = editor.getPath();
     editor.getBuffer().setPath(path.join(directory, "renamed.txt"));
     editor.getBuffer().setPath(previous);
     writing.resolve();
-    expect(await pending).toBeNull();
-    expect(run).not.toHaveBeenCalled();
+    assert.equal(await pending, null);
+    assert.equal(run.mock.callCount(), 0);
   });
 
-  it("queues a newer document revision behind the pending source write", async () => {
+  it("queues a newer document revision behind the pending source write", async (t) => {
     const lease = main.manager.registerProvider({
       id: "document",
       name: "Document",
@@ -510,23 +536,35 @@ describe("Tasks workspace integration", () => {
       await main.refreshTargets();
       const task = main.targets.find((candidate) => candidate.providerId === "document");
       lumine.config.set("tasks.saveOnBuild", true);
-      const lookup = spyOn(lumine.workspace, "getTextEditorsForPath").and.callThrough();
-      const save = spyOn(editor, "save").and.returnValues(first.promise, next.promise);
-      const run = spyOn(main.manager, "run").and.returnValue("started");
+      const lookup = t.mock.method(lumine.workspace, "getTextEditorsForPath");
+      const save = t.mock.method(
+        editor,
+        "save",
+        (
+          (values) => () =>
+            values.shift()
+        )([first.promise, next.promise]),
+      );
+      const run = t.mock.method(main.manager, "run", () => "started");
       editor.setText("first");
       const earlier = main.runTarget(task);
       editor.setText("next");
       const later = main.runTarget(task);
-      expect(lookup).toHaveBeenCalledWith(editor.getPath(), { exact: true });
-      expect(save).toHaveBeenCalledTimes(1);
+      assert.ok(
+        ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
+          lookup.mock.calls,
+          [editor.getPath(), { exact: true }],
+        ),
+      );
+      assert.equal(save.mock.callCount(), 1);
       first.resolve();
       await window.flushMicrotasks();
-      expect(save).toHaveBeenCalledTimes(2);
-      expect(await earlier).toBe("started");
+      assert.equal(save.mock.callCount(), 2);
+      assert.equal(await earlier, "started");
       editor.getBuffer().setPath(path.join(directory, "renamed.txt"));
       next.resolve();
-      expect(await later).toBeNull();
-      expect(run).toHaveBeenCalledTimes(1);
+      assert.equal(await later, null);
+      assert.equal(run.mock.callCount(), 1);
     } finally {
       first.resolve();
       next.resolve();
@@ -544,11 +582,11 @@ describe("Tasks workspace integration", () => {
     });
     try {
       await main.refreshTargets();
-      expect(main.targets.length).toBe(1);
-      expect(main.targets[0].providerId).toBe("document");
+      assert.equal(main.targets.length, 1);
+      assert.equal(main.targets[0].providerId, "document");
       const job = await main.runTarget(main.targets[0]);
       await job.completion;
-      expect(job.stdout).toBe("standalone");
+      assert.equal(job.stdout, "standalone");
     } finally {
       lease.dispose();
     }
@@ -588,11 +626,11 @@ describe("Tasks workspace integration", () => {
     try {
       const job = main.manager.run({ providerId: "diagnostic", filePath: editor.getPath() });
       await job.completion;
-      expect(job.diagnostics[0].location.position).toEqual([
+      assert.deepEqual(job.diagnostics[0].location.position, [
         [0, 3],
         [1, 1],
       ]);
-      expect(job.diagnostics[0].linterName).toBeUndefined();
+      assert.equal(job.diagnostics[0].linterName, undefined);
     } finally {
       lease.dispose();
       registry.dispose();
@@ -619,8 +657,8 @@ describe("Tasks workspace integration", () => {
     panel.selectJob(first);
     editor.getElement().focus();
     await new Promise((resolve) => setTimeout(resolve, 200));
-    expect(panel.getSelectedJob()).toBe(first);
-    expect(editor.getElement().contains(document.activeElement)).toBeTrue();
+    assert.equal(panel.getSelectedJob(), first);
+    assert.equal(editor.getElement().contains(document.activeElement), true);
     second.stop();
     await second.completion;
   });
@@ -634,21 +672,21 @@ describe("Tasks workspace integration", () => {
     await lumine.workspace.paneForItem(first).destroyItem(first, true);
     const panel = main.ensurePanel();
     await panel.show();
-    expect(panel).not.toBe(first);
-    expect(panel.mode).toBe("list");
+    assert.notEqual(panel, first);
+    assert.equal(panel.mode, "list");
     panel.selectJob(job);
-    expect(panel.getText()).toContain("retained");
-    expect(main.manager.getJobs()).toEqual([job]);
+    assert.ok(panel.getText().includes("retained"));
+    assert.deepEqual(main.manager.getJobs(), [job]);
   });
 
   it("publishes its service synchronously and retires the previous generation", async () => {
     const service = main.provideTasks();
-    expect(service).toBe(main.manager);
+    assert.equal(service, main.manager);
     await lumine.packages.deactivatePackage("tasks");
-    expect(service.destroyed).toBeTrue();
+    assert.equal(service.destroyed, true);
     main = (await lumine.packages.activatePackage("tasks")).mainModule;
-    expect(main.provideTasks()).not.toBe(service);
-    expect(service.run({ providerId: "project", filePath: directory })).toBeNull();
+    assert.notEqual(main.provideTasks(), service);
+    assert.equal(service.run({ providerId: "project", filePath: directory }), null);
   });
 
   it("restores its dock shell before activation without creating another manager", async () => {
@@ -657,8 +695,8 @@ describe("Tasks workspace integration", () => {
     const service = main.provideTasks();
     await lumine.workspace.open(panel, { activatePane: false });
     main = (await lumine.packages.activatePackage("tasks")).mainModule;
-    expect(main.ensurePanel()).toBe(panel);
-    expect(main.provideTasks()).toBe(service);
-    expect(panel.getText()).toBe("");
+    assert.equal(main.ensurePanel(), panel);
+    assert.equal(main.provideTasks(), service);
+    assert.equal(panel.getText(), "");
   });
 });

@@ -1,3 +1,5 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -11,9 +13,8 @@ describe("Compiler diagnostic lifetime through the linter service", () => {
   const originalText = "broken source\nunchanged line\n";
   const replacementText = "new document\nunchanged line\n";
 
-  beforeEach(async () => {
-    jasmine.useRealClock();
-    jasmine.attachToDOM(lumine.workspace.getElement());
+  beforeEach(async (t) => {
+    globalThis.attachToDOM(lumine.workspace.getElement());
     lumine.config.set("core.closeDeletedFileTabs", false);
     lumine.config.set("linter.lintOnOpen", false);
     lumine.config.set("linter.lintOnChange", false);
@@ -32,13 +33,13 @@ describe("Compiler diagnostic lifetime through the linter service", () => {
     handles = [];
     panelMessages = [];
     const watchFile = lumine.fileWatchClient.watchFile.bind(lumine.fileWatchClient);
-    spyOn(lumine.fileWatchClient, "watchFile").and.callFake((filePath) => {
+    t.mock.method(lumine.fileWatchClient, "watchFile", (filePath) => {
       const handle = watchFile(filePath);
       if (filePath === source) handles.push(handle);
       return handle;
     });
     const spawn = childProcess.spawn.bind(childProcess);
-    spyOn(childProcess, "spawn").and.callFake((command, args, options) => {
+    t.mock.method(childProcess, "spawn", (command, args, options) => {
       if (command !== "diagnostic-lifetime-fixture") return spawn(command, args, options);
       const child = new EventEmitter();
       child.stdout = new EventEmitter();
@@ -68,7 +69,7 @@ describe("Compiler diagnostic lifetime through the linter service", () => {
     for (const view of [editor.getElement(), split.getElement()]) {
       view.style.height = "600px";
       view.style.width = "800px";
-      jasmine.attachToDOM(view);
+      globalThis.attachToDOM(view);
     }
     const props = linter.provideMarkerLayer();
     overview = {
@@ -153,19 +154,19 @@ describe("Compiler diagnostic lifetime through the linter service", () => {
   }
 
   function expectCleared() {
-    expect(main.manager.getMessages()).toEqual([]);
-    expect(hub.getMessages()).toEqual([]);
-    expect(hub.getCurrentMessages()).toEqual([]);
-    expect(panelMessages).toEqual([]);
-    expect(linter.provideMcpTools()[0].execute({ filePath: source }).messages).toEqual([]);
-    expect(linter.provideContextHelp().getHelp(editor, [0, 1])).toBeNull();
+    assert.deepEqual(main.manager.getMessages(), []);
+    assert.deepEqual(hub.getMessages(), []);
+    assert.deepEqual(hub.getCurrentMessages(), []);
+    assert.deepEqual(panelMessages, []);
+    assert.deepEqual(linter.provideMcpTools()[0].execute({ filePath: source }).messages, []);
+    assert.equal(linter.provideContextHelp().getHelp(editor, [0, 1]), null);
     const state = editor.getBuffer().linterUI;
-    expect(state.markerMap.size).toBe(0);
+    assert.ok(state.markerMap.size === 0);
     for (const layer of [...Object.values(state.severityLayers), ...Object.values(state.tagLayers)])
-      expect(layer.getMarkerCount()).toBe(0);
-    expect(painted(editor)).toBe(0);
-    expect(painted(split)).toBe(0);
-    expect(overview.props.getItems(overview) ?? []).toEqual([]);
+      assert.ok(layer.getMarkerCount() === 0);
+    assert.ok(painted(editor) === 0);
+    assert.ok(painted(split) === 0);
+    assert.deepEqual(overview.props.getItems(overview) ?? [], []);
   }
 
   async function recreate() {
@@ -178,75 +179,87 @@ describe("Compiler diagnostic lifetime through the linter service", () => {
     expectCleared();
   }
 
-  it("withdraws a completed compiler report from every surface and does not restore it for a recreated source", async () => {
-    const job = await start();
-    job.process.stdout.emit("data", Buffer.from("Old compiler output\n"));
-    job.process.emit("close", 1, null);
-    await job.completion;
-    expect(main.manager.getObserved()).toEqual([]);
-    expect(hub.getMessages().length).toBe(1);
-    expect(panelMessages.length).toBe(1);
-    expect(linter.provideMcpTools()[0].execute({ filePath: source }).messages.length).toBe(1);
-    expect(linter.provideContextHelp().getHelp(editor, [0, 1])).not.toBeNull();
-    expect(painted(editor)).toBeGreaterThan(0);
-    expect(painted(split)).toBeGreaterThan(0);
-    expect(overview.props.getItems(overview).length).toBeGreaterThan(0);
+  it(
+    "withdraws a completed compiler report from every surface and does not restore it for a recreated source",
+    { timeout: 30000 },
+    async () => {
+      const job = await start();
+      job.process.stdout.emit("data", Buffer.from("Old compiler output\n"));
+      job.process.emit("close", 1, null);
+      await job.completion;
+      assert.deepEqual(main.manager.getObserved(), []);
+      assert.equal(hub.getMessages().length, 1);
+      assert.equal(panelMessages.length, 1);
+      assert.equal(linter.provideMcpTools()[0].execute({ filePath: source }).messages.length, 1);
+      assert.notEqual(linter.provideContextHelp().getHelp(editor, [0, 1]), null);
+      assert.ok(painted(editor) > 0);
+      assert.ok(painted(split) > 0);
+      assert.ok(overview.props.getItems(overview).length > 0);
 
-    fs.unlinkSync(source);
-    await window.conditionPromise(
-      () => main.manager.getMessages().length === 0,
-      "the deleted source's compiler report to retire",
-    );
-    expectCleared();
-    await recreate();
-    expect(children.length).toBe(1);
-    expect(main.manager.getLogs()).toContain(job);
-    expect(job.log.getText()).toContain("Old compiler output");
-  }, 30000);
+      fs.unlinkSync(source);
+      await window.conditionPromise(
+        () => main.manager.getMessages().length === 0,
+        "the deleted source's compiler report to retire",
+      );
+      expectCleared();
+      await recreate();
+      assert.equal(children.length, 1);
+      assert.ok(main.manager.getLogs().includes(job));
+      assert.ok(job.log.getText().includes("Old compiler output"));
+    },
+  );
 
-  it("rejects a late collected report after deletion and recreation of its source", async () => {
-    let release;
-    provider.collectResult = () => new Promise((resolve) => (release = resolve));
-    const job = await start();
-    job.process.emit("close", 1, null);
-    await window.conditionPromise(() => Boolean(release), "result collection to begin");
-    fs.unlinkSync(source);
-    await window.conditionPromise(
-      () => editor.getFileState() === "removed",
-      "source deletion to reach the open document",
-    );
-    await recreate();
-    release({ diagnostics: diagnostics() });
-    await job.completion;
-    main.publishDiagnostics();
-    expectCleared();
-    expect(children.length).toBe(1);
-  }, 30000);
+  it(
+    "rejects a late collected report after deletion and recreation of its source",
+    { timeout: 30000 },
+    async () => {
+      let release;
+      provider.collectResult = () => new Promise((resolve) => (release = resolve));
+      const job = await start();
+      job.process.emit("close", 1, null);
+      await window.conditionPromise(() => Boolean(release), "result collection to begin");
+      fs.unlinkSync(source);
+      await window.conditionPromise(
+        () => editor.getFileState() === "removed",
+        "source deletion to reach the open document",
+      );
+      await recreate();
+      release({ diagnostics: diagnostics() });
+      await job.completion;
+      main.publishDiagnostics();
+      expectCleared();
+      assert.equal(children.length, 1);
+    },
+  );
 
-  it("retires a closed document's report before reopening a new file at the same path", async () => {
-    const job = await start();
-    job.process.emit("close", 1, null);
-    await job.completion;
-    split.destroy();
-    editor.destroy();
-    await lumine.fileWatchClient.settlePendingTeardown();
-    expect(hub.getMessages().length).toBe(1);
+  it(
+    "retires a closed document's report before reopening a new file at the same path",
+    { timeout: 30000 },
+    async () => {
+      const job = await start();
+      job.process.emit("close", 1, null);
+      await job.completion;
+      split.destroy();
+      editor.destroy();
+      await lumine.fileWatchClient.settlePendingTeardown();
+      assert.equal(hub.getMessages().length, 1);
 
-    fs.unlinkSync(source);
-    await window.conditionPromise(
-      () => main.manager.getMessages().length === 0,
-      "the closed source's compiler report to retire",
-    );
-    fs.writeFileSync(source, replacementText);
-    editor = await lumine.workspace.open(source);
-    await editor.whenGrammarSettled();
-    main.publishDiagnostics();
-    expect(editor.getText()).toBe(replacementText);
-    expect(hub.getMessages()).toEqual([]);
-    expect(panelMessages).toEqual([]);
-    expect(linter.provideMcpTools()[0].execute({ filePath: source }).messages).toEqual([]);
-    expect(editor.getBuffer().linterUI.markerMap.size).toBe(0);
-    expect(painted(editor)).toBe(0);
-    expect(children.length).toBe(1);
-  }, 30000);
+      fs.unlinkSync(source);
+      await window.conditionPromise(
+        () => main.manager.getMessages().length === 0,
+        "the closed source's compiler report to retire",
+      );
+      fs.writeFileSync(source, replacementText);
+      editor = await lumine.workspace.open(source);
+      await editor.whenGrammarSettled();
+      main.publishDiagnostics();
+      assert.equal(editor.getText(), replacementText);
+      assert.deepEqual(hub.getMessages(), []);
+      assert.deepEqual(panelMessages, []);
+      assert.deepEqual(linter.provideMcpTools()[0].execute({ filePath: source }).messages, []);
+      assert.ok(editor.getBuffer().linterUI.markerMap.size === 0);
+      assert.ok(painted(editor) === 0);
+      assert.equal(children.length, 1);
+    },
+  );
 });

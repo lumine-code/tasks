@@ -1,3 +1,5 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
@@ -6,9 +8,9 @@ const { Emitter, CompositeDisposable } = require("lumine");
 describe("Tasks observed document list", () => {
   let directory, manager, events, entries, list, subscriptions, ObservedList;
 
-  beforeEach(() => {
-    jasmine.attachToDOM(lumine.workspace.getElement());
-    ObservedList = require("../lib/observed-list");
+  beforeEach((t) => {
+    globalThis.attachToDOM(lumine.workspace.getElement());
+    ObservedList = require("../../lib/observed-list");
     directory = fs.mkdtempSync(path.join(os.tmpdir(), "tasks-observed-list-"));
     lumine.project.setPaths([directory]);
     events = new Emitter();
@@ -22,7 +24,7 @@ describe("Tasks observed document list", () => {
       getObserved: () => entries.slice(),
       onDidChangeObserved: (callback) => events.on("observed", callback),
       onDidChangeProviders: (callback) => events.on("providers", callback),
-      setObserved: jasmine.createSpy("set observed").and.callFake((entry, enabled) => {
+      setObserved: t.mock.fn((entry, enabled) => {
         const index = entries.findIndex(
           (value) => value.providerId === entry.providerId && value.filePath === entry.filePath,
         );
@@ -71,16 +73,19 @@ describe("Tasks observed document list", () => {
     list = new ObservedList(manager);
     await list.update();
     const rows = list.selectList.getItems();
-    expect(rows.map((item) => item.providerName)).toEqual(["LaTeX", "Typst"]);
-    expect(rows[0].displayPath).toBe(path.join("documents", "report.tex"));
+    assert.deepEqual(
+      rows.map((item) => item.providerName),
+      ["LaTeX", "Typst"],
+    );
+    assert.equal(rows[0].displayPath, path.join("documents", "report.tex"));
     const element = list.selectList.getElement();
-    expect(element.textContent).toContain("LaTeX");
-    expect(element.textContent).toContain("Typst");
+    assert.ok(element.textContent.includes("LaTeX"));
+    assert.ok(element.textContent.includes("Typst"));
 
     await list.selectList.setQuery("typst");
 
-    expect(list.selectList.getMatchCount()).toBe(1);
-    expect(list.selectList.getSelectedItem().providerId).toBe("typst-tools");
+    assert.equal(list.selectList.getMatchCount(), 1);
+    assert.equal(list.selectList.getSelectedItem().providerId, "typst-tools");
   });
 
   it("gives the same source separate stable identities for different providers", async () => {
@@ -89,24 +94,24 @@ describe("Tasks observed document list", () => {
     list = new ObservedList(manager);
     await list.update();
     const rows = list.selectList.getItems();
-    expect(rows.length).toBe(2);
-    expect(list.selectList.getItemId(rows[0])).not.toBe(list.selectList.getItemId(rows[1]));
+    assert.equal(rows.length, 2);
+    assert.notEqual(list.selectList.getItemId(rows[0]), list.selectList.getItemId(rows[1]));
   });
 
-  it("opens the selected source through its owning editor pane", async () => {
+  it("opens the selected source through its owning editor pane", async (t) => {
     const entry = source("report.tex");
     list = new ObservedList(manager);
     await list.show();
     const pane = list.window.getEditorContainer().getActivePane();
-    const open = spyOn(lumine.workspace, "open").and.resolveTo(null);
+    const open = t.mock.method(lumine.workspace, "open", async () => null);
 
     await list.selectList.runAction("tasks:open-observed-file");
 
-    expect(open).toHaveBeenCalledTimes(1);
-    const [filePath, options] = open.calls.mostRecent().args;
-    expect(filePath).toBe(entry.filePath);
-    expect(options.pane).toBe(pane);
-    expect(options.searchAllPanes).toBe(true);
+    assert.equal(open.mock.callCount(), 1);
+    const [filePath, options] = open.mock.calls.at(-1).arguments;
+    assert.equal(filePath, entry.filePath);
+    assert.equal(options.pane, pane);
+    assert.equal(options.searchAllPanes, true);
   });
 
   it("keeps the list open and selects the adjacent row after removing a document", async () => {
@@ -119,16 +124,16 @@ describe("Tasks observed document list", () => {
 
     await list.selectList.runAction("tasks:unobserve-selected-file");
 
-    const [removed, enabled] = manager.setObserved.calls.mostRecent().args;
-    expect(removed.providerId).toBe(middle.providerId);
-    expect(removed.filePath).toBe(middle.filePath);
-    expect(enabled).toBe(false);
-    expect(list.selectListHost.isVisible()).toBe(true);
-    expect(list.selectList.getSelectedItem().filePath).toBe(last.filePath);
+    const [removed, enabled] = manager.setObserved.mock.calls.at(-1).arguments;
+    assert.equal(removed.providerId, middle.providerId);
+    assert.equal(removed.filePath, middle.filePath);
+    assert.equal(enabled, false);
+    assert.equal(list.selectListHost.isVisible(), true);
+    assert.equal(list.selectList.getSelectedItem().filePath, last.filePath);
     await list.selectList.runAction("tasks:unobserve-selected-file");
     await list.selectList.runAction("tasks:unobserve-selected-file");
-    expect(list.selectList.getItemCount()).toBe(0);
-    expect(list.selectListHost.isVisible()).toBe(true);
+    assert.ok(list.selectList.getItemCount() === 0);
+    assert.equal(list.selectListHost.isVisible(), true);
   });
 
   it("preserves a surviving selection and query when observations change", async () => {
@@ -141,8 +146,8 @@ describe("Tasks observed document list", () => {
     source("c.tex");
     events.emit("observed", { enabled: true });
     await list.pendingUpdate;
-    expect(list.selectList.getSelectedItem().filePath).toBe(selected.filePath);
-    expect(list.selectList.getQuery()).toBe(".tex");
+    assert.equal(list.selectList.getSelectedItem().filePath, selected.filePath);
+    assert.equal(list.selectList.getQuery(), ".tex");
   });
 
   it("refreshes mixed-provider entries when one provider disappears", async () => {
@@ -154,10 +159,10 @@ describe("Tasks observed document list", () => {
     entries = entries.filter((entry) => entry.providerId !== "latex-tools");
     events.emit("providers", { providerId: "latex-tools" });
     await list.pendingUpdate;
-    expect(list.selectList.getItemCount()).toBe(1);
-    expect(list.selectList.getItems()[0].filePath).toBe(remaining.filePath);
-    expect(list.selectList.getItems()[0].providerName).toBe("Typst");
-    expect(list.selectList.getSelectedItem().providerId).toBe("typst-tools");
+    assert.equal(list.selectList.getItemCount(), 1);
+    assert.equal(list.selectList.getItems()[0].filePath, remaining.filePath);
+    assert.equal(list.selectList.getItems()[0].providerName, "Typst");
+    assert.equal(list.selectList.getSelectedItem().providerId, "typst-tools");
   });
 
   it("uses the workspace clear action and leaves an empty observed-document list", async () => {
@@ -165,76 +170,111 @@ describe("Tasks observed document list", () => {
     source("typst.typ", "typst-tools");
     list = new ObservedList(manager);
     await list.show();
-    expect(list.selectList.getAvailableActions().map((action) => action.command)).toContain(
-      "tasks:clear-observed",
+    assert.ok(
+      list.selectList
+        .getAvailableActions()
+        .map((action) => action.command)
+        .includes("tasks:clear-observed"),
     );
 
     await list.selectList.runAction("tasks:clear-observed");
     await list.pendingUpdate;
 
-    expect(entries.length).toBe(0);
-    expect(list.selectList.getItemCount()).toBe(0);
-    expect(list.selectListHost.isVisible()).toBe(true);
-    expect(list.selectList.getAvailableActions().map((action) => action.command)).not.toContain(
-      "tasks:clear-observed",
+    assert.ok(entries.length === 0);
+    assert.ok(list.selectList.getItemCount() === 0);
+    assert.equal(list.selectListHost.isVisible(), true);
+    assert.ok(
+      !list.selectList
+        .getAvailableActions()
+        .map((action) => action.command)
+        .includes("tasks:clear-observed"),
     );
   });
 
-  it("releases observers and ignores retained list operations after destruction", async () => {
+  it("releases observers and ignores retained list operations after destruction", async (t) => {
     source("report.tex");
     list = new ObservedList(manager);
     await list.update();
     await list.destroy();
-    const update = spyOn(list, "update").and.callThrough();
+    const update = t.mock.method(list, "update");
     events.emit("observed", { enabled: false });
     events.emit("providers", { providerId: "latex-tools" });
-    const open = spyOn(lumine.workspace, "open");
+    const open = t.mock.method(lumine.workspace, "open", () => {});
     list.openObservedFile(entries[0]);
     list.unobserveSelectedFile(entries[0]);
-    expect(update).not.toHaveBeenCalled();
-    expect(open).not.toHaveBeenCalled();
-    expect(manager.setObserved).not.toHaveBeenCalled();
+    assert.equal(update.mock.callCount(), 0);
+    assert.equal(open.mock.callCount(), 0);
+    assert.equal(manager.setObserved.mock.callCount(), 0);
   });
 
-  it("owns a pending refresh rejection when the list is destroyed", async () => {
+  it("owns a pending refresh rejection when the list is destroyed", async (t) => {
     source("report.tex");
     list = new ObservedList(manager);
     await list.update();
     const pending = Promise.withResolvers();
-    spyOn(list.selectList, "setItems").and.returnValue(pending.promise);
-    const notify = spyOn(lumine.notifications, "addError");
+    t.mock.method(
+      list.selectList,
+      "setItems",
+      (
+        (value) => () =>
+          value
+      )(pending.promise),
+    );
+    const notify = t.mock.method(lumine.notifications, "addError", () => {});
     const updating = list.update();
     await list.destroy();
     pending.reject(new DOMException("The list closed", "AbortError"));
-    await expectAsync(updating).toBeResolved();
-    expect(notify).not.toHaveBeenCalled();
+    await assert.doesNotReject(updating);
+    assert.equal(notify.mock.callCount(), 0);
   });
 
-  it("ignores an obsolete refresh failure after the query changes", async () => {
+  it("ignores an obsolete refresh failure after the query changes", async (t) => {
     source("report.tex");
     list = new ObservedList(manager);
     await list.update();
     const pending = Promise.withResolvers();
-    spyOn(list.selectList, "setItems").and.returnValue(pending.promise);
-    const notify = spyOn(lumine.notifications, "addError");
+    t.mock.method(
+      list.selectList,
+      "setItems",
+      (
+        (value) => () =>
+          value
+      )(pending.promise),
+    );
+    const notify = t.mock.method(lumine.notifications, "addError", () => {});
     const updating = list.update();
     await list.selectList.setQuery("report");
     pending.reject(new Error("The previous snapshot was superseded"));
-    await expectAsync(updating).toBeResolved();
-    expect(notify).not.toHaveBeenCalled();
+    await assert.doesNotReject(updating);
+    assert.equal(notify.mock.callCount(), 0);
   });
 
-  it("reports a current refresh failure once through the package error channel", async () => {
+  it("reports a current refresh failure once through the package error channel", async (t) => {
     source("report.tex");
     list = new ObservedList(manager);
     await list.update();
     const failure = new Error("The observation snapshot could not be rendered");
-    spyOn(list.selectList, "setItems").and.rejectWith(failure);
-    const notify = spyOn(lumine.notifications, "addError");
+    t.mock.method(
+      list.selectList,
+      "setItems",
+      (
+        (error) => () =>
+          Promise.reject(error)
+      )(failure),
+    );
+    const notify = t.mock.method(lumine.notifications, "addError", () => {});
     events.emit("observed", { enabled: true });
-    await expectAsync(list.pendingUpdate).toBeResolved();
-    expect(notify).toHaveBeenCalledOnceWith("Unable to refresh observed documents.", {
-      detail: failure.message,
-    });
+    await assert.doesNotReject(list.pendingUpdate);
+    assert.deepEqual(
+      notify.mock.calls.map((call) => call.arguments),
+      [
+        [
+          "Unable to refresh observed documents.",
+          {
+            detail: failure.message,
+          },
+        ],
+      ],
+    );
   });
 });

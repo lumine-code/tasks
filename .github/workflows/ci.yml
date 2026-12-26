@@ -31,7 +31,7 @@ jobs:
       - run: npm pack --dry-run
 
   integration:
-    name: Lumine integration specs on ${{ matrix.os }}
+    name: Lumine integration tests on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
@@ -42,7 +42,6 @@ jobs:
       run:
         shell: bash
     env:
-      LUMINE_JASMINE_REPORTER: list
       LUMINE_DISABLE_SHELLING_OUT_FOR_ENVIRONMENT: "true"
       TEMP: ${{ github.workspace }}/.tasks-runtime/tmp
       TMP: ${{ github.workspace }}/.tasks-runtime/tmp
@@ -69,6 +68,9 @@ jobs:
         run: |
           mkdir -p "$TEMP"
           npm ci --ignore-scripts
+      - name: Run unit tests
+        working-directory: tasks
+        run: npm run test:unit
       - name: Install declared spec packages
         run: node lumine/script/install-spec-packages.js --package tasks --home "$RUNNER_TEMP/tasks-home" --github-env "$GITHUB_ENV"
       - name: Install editor dependencies
@@ -84,12 +86,12 @@ jobs:
       - name: Rebuild native modules for Electron
         working-directory: lumine
         run: npm run build
-      - name: Run the Jasmine spec suite
+      - name: Run the integration tests
         working-directory: lumine
         timeout-minutes: 20
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
-            xvfb-run --auto-servernum npm start -- --test ../tasks/spec
+            xvfb-run --auto-servernum node script/test-renderer.js ../tasks/test/integration
           else
-            npm start -- --test ../tasks/spec
+            node script/test-renderer.js ../tasks/test/integration
           fi

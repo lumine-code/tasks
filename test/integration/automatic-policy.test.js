@@ -1,3 +1,5 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
@@ -6,7 +8,6 @@ describe("Shared document build policy for the None grammar", () => {
   let manager, editor, directory, rootPath, childPath, otherPath, grammar;
 
   beforeEach(async () => {
-    jasmine.useRealClock();
     const language = await lumine.packages.activatePackage("language-text");
     await language.resourceLoadPromise;
     const pack = await lumine.packages.activatePackage("tasks");
@@ -52,13 +53,13 @@ describe("Shared document build policy for the None grammar", () => {
       [lumine.grammars.nullGrammar.scopeName]: ["buildpolicy"],
     });
     editor.setGrammar(grammar);
-    expect(manager.automaticAllowed("policy", rootPath)).toBeTrue();
+    assert.equal(manager.automaticAllowed("policy", rootPath), true);
     editor.setGrammar(lumine.grammars.nullGrammar);
-    expect(manager.automaticAllowed("policy", rootPath)).toBeFalse();
+    assert.equal(manager.automaticAllowed("policy", rootPath), false);
     editor.destroy();
-    expect(manager.automaticAllowed("policy", rootPath)).toBeFalse();
+    assert.equal(manager.automaticAllowed("policy", rootPath), false);
     lumine.config.unset("core.customFileTypes");
-    expect(manager.automaticAllowed("policy", rootPath)).toBeTrue();
+    assert.equal(manager.automaticAllowed("policy", rootPath), true);
   });
 
   it("cancels only the matching accepted jobs and leaves an explicit later build available", async () => {
@@ -67,11 +68,11 @@ describe("Shared document build policy for the None grammar", () => {
     editor.setGrammar(lumine.grammars.nullGrammar);
     manager.reconcileEditor(editor);
     await running.completion;
-    expect(running.state).toBe("cancelled");
-    expect(unrelated.state).toBe("preparing");
+    assert.equal(running.state, "cancelled");
+    assert.equal(unrelated.state, "preparing");
     const explicit = manager.run({ providerId: "policy", filePath: rootPath, reason: "manual" });
-    expect(explicit).not.toBe(running);
-    expect(explicit.state).toBe("preparing");
+    assert.notEqual(explicit, running);
+    assert.equal(explicit.state, "preparing");
   });
 
   it("uses the current root when a source acquires its root association after observation", () => {
@@ -85,12 +86,12 @@ describe("Shared document build policy for the None grammar", () => {
     });
     editor.getBuffer().setPath(rootPath);
     editor.setGrammar(lumine.grammars.nullGrammar);
-    expect(manager.automaticAllowed("dynamic-policy", childPath)).toBeTrue();
+    assert.equal(manager.automaticAllowed("dynamic-policy", childPath), true);
     rootFound = true;
-    expect(manager.automaticAllowed("dynamic-policy", childPath)).toBeFalse();
+    assert.equal(manager.automaticAllowed("dynamic-policy", childPath), false);
   });
 
-  it("uses the path index for direct documents and resolves a split child only once", () => {
+  it("uses the path index for direct documents and resolves a split child only once", (t) => {
     manager.registerProvider({
       id: "direct",
       name: "Direct",
@@ -100,12 +101,16 @@ describe("Shared document build policy for the None grammar", () => {
     const split = editor.copy();
     lumine.workspace.paneForItem(editor).splitRight({ items: [split] });
     try {
-      const scan = spyOn(lumine.workspace, "getTextEditors").and.callThrough();
-      expect(manager.automaticAllowed("direct", childPath)).toBeTrue();
-      expect(scan).not.toHaveBeenCalled();
-      const resolve = spyOn(manager.providers.get("policy").provider, "resolve").and.callThrough();
-      expect(manager.automaticAllowed("policy", rootPath)).toBeTrue();
-      expect(resolve.calls.allArgs().filter(([file]) => file === childPath).length).toBe(1);
+      const scan = t.mock.method(lumine.workspace, "getTextEditors");
+      assert.equal(manager.automaticAllowed("direct", childPath), true);
+      assert.equal(scan.mock.callCount(), 0);
+      const resolve = t.mock.method(manager.providers.get("policy").provider, "resolve");
+      assert.equal(manager.automaticAllowed("policy", rootPath), true);
+      assert.equal(
+        resolve.mock.calls.map((call) => call.arguments).filter(([file]) => file === childPath)
+          .length,
+        1,
+      );
     } finally {
       split.destroy();
     }
@@ -121,8 +126,8 @@ describe("Shared document build policy for the None grammar", () => {
     editor.setGrammar(lumine.grammars.nullGrammar);
     manager.reconcileEditor(editor);
     await first.completion;
-    expect(replacement).toBeTruthy();
-    expect(replacement.state).toBe("preparing");
+    assert.ok(replacement);
+    assert.equal(replacement.state, "preparing");
     lease.dispose();
   });
 });

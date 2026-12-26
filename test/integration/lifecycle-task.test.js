@@ -1,3 +1,5 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const path = require("node:path");
 const childProcess = require("node:child_process");
 const { EventEmitter } = require("node:events");
@@ -8,21 +10,20 @@ describe("Tasks task generation and shutdown", () => {
   const source = path.join(__dirname, "lifecycle.source");
   const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-  beforeEach(() => {
-    jasmine.useRealClock();
-    manager = new (require("../lib/task-manager"))();
+  beforeEach((t) => {
+    manager = new (require("../../lib/task-manager"))();
     children = [];
     sweep = null;
-    spawn = jasmine.createSpy("spawn lifecycle fixture").and.callFake(() => {
+    spawn = t.mock.fn(() => {
       const child = new EventEmitter();
       child.stdout = new PassThrough();
       child.stderr = new PassThrough();
-      child.kill = jasmine.createSpy("request termination").and.returnValue(true);
+      child.kill = t.mock.fn(() => true);
       children.push(child);
       return child;
     });
     const nativeSpawn = childProcess.spawn;
-    spyOn(childProcess, "spawn").and.callFake((command, ...args) => {
+    t.mock.method(childProcess, "spawn", (command, ...args) => {
       if (command === "fixture") return spawn(command, ...args);
       if (sweep && command === "taskkill" && args[0]?.[1] === "4321") return sweep;
       return nativeSpawn(command, ...args);
@@ -58,18 +59,18 @@ describe("Tasks task generation and shutdown", () => {
     registration.dispose();
     const newer = manager.registerProvider({ ...provider, name: "New generation" });
     const current = run();
-    expect(current).not.toBe(old);
-    expect(current.name).toBe("New generation");
+    assert.notEqual(current, old);
+    assert.equal(current.name, "New generation");
     await started(current);
-    expect(children.length).toBe(2);
+    assert.equal(children.length, 2);
     children[0].emit("close", 1, null);
     await old.completion;
-    expect(old.state).toBe("cancelled");
-    expect(manager.getJob({ providerId: "lifecycle", filePath: source })).toBe(current);
-    expect(current.state).toBe("running");
+    assert.equal(old.state, "cancelled");
+    assert.equal(manager.getJob({ providerId: "lifecycle", filePath: source }), current);
+    assert.equal(current.state, "running");
     children[1].emit("close", 0, null);
     await current.completion;
-    expect(current.state).toBe("passed");
+    assert.equal(current.state, "passed");
     newer.dispose();
   });
 
@@ -78,13 +79,13 @@ describe("Tasks task generation and shutdown", () => {
     await started(old);
     old.stop();
     const next = run();
-    expect(next).not.toBe(old);
+    assert.notEqual(next, old);
     await started(next);
-    expect(children.length).toBe(2);
+    assert.equal(children.length, 2);
     children[0].emit("close", null, "SIGTERM");
     children[1].emit("close", 0, null);
     await Promise.all([old.completion, next.completion]);
-    expect(next.state).toBe("passed");
+    assert.equal(next.state, "passed");
   });
 
   it("declines callback-created jobs and providers while disposal settles accepted work", async () => {
@@ -98,11 +99,11 @@ describe("Tasks task generation and shutdown", () => {
     manager.dispose();
     await job.completion;
     await tick();
-    expect(attempted).toBeNull();
-    expect(manager.getJobs()).toEqual([]);
-    expect(manager.providers.size).toBe(0);
-    expect(job.state).toBe("cancelled");
-    expect(spawn).not.toHaveBeenCalled();
+    assert.equal(attempted, null);
+    assert.deepEqual(manager.getJobs(), []);
+    assert.ok(manager.providers.size === 0);
+    assert.equal(job.state, "cancelled");
+    assert.equal(spawn.mock.callCount(), 0);
     replacement.dispose();
   });
 
@@ -120,24 +121,24 @@ describe("Tasks task generation and shutdown", () => {
       () => Boolean(next?.process),
       "the terminal listener's task to start",
     );
-    expect(next).not.toBe(first);
+    assert.notEqual(next, first);
     children[1].emit("close", 0, null);
     await next.completion;
     await tick();
-    expect(children.length).toBe(2);
+    assert.equal(children.length, 2);
     lease.dispose();
   });
 
   it("does not let observation callbacks reopen watchers during disposal", () => {
     const request = { providerId: "lifecycle", filePath: source };
-    expect(manager.setObserved(request, true)).toBeTrue();
+    assert.equal(manager.setObserved(request, true), true);
     let attempted;
     manager.onDidChangeObserved(({ enabled }) => {
       if (!enabled) attempted = manager.setObserved(request, true);
     });
     manager.dispose();
-    expect(attempted).toBeFalse();
-    expect(manager.getObserved()).toEqual([]);
+    assert.equal(attempted, false);
+    assert.deepEqual(manager.getObserved(), []);
   });
 
   it("holds window unload for an exclusive compiler and resumes requests on veto", async () => {
@@ -150,14 +151,14 @@ describe("Tasks task generation and shutdown", () => {
     let ready = false;
     retirement.then(() => (ready = true));
     await tick();
-    expect(ready).toBeFalse();
-    expect(child.kill).toHaveBeenCalled();
-    expect(run()).toBeNull();
+    assert.equal(ready, false);
+    assert.ok(child.kill.mock.callCount() > 0);
+    assert.equal(run(), null);
 
     child.emit("close", null, "SIGTERM");
     await retirement;
-    expect(job.state).toBe("cancelled");
-    expect(run()).toBeNull();
+    assert.equal(job.state, "cancelled");
+    assert.equal(run(), null);
 
     unload.abort();
     const next = run();
@@ -178,14 +179,14 @@ describe("Tasks task generation and shutdown", () => {
     let retired = false;
     const deactivation = lumine.packages.deactivatePackage("tasks").then(() => (retired = true));
     try {
-      await window.conditionPromise(() => child.kill.calls.any(), "the shutdown signal");
-      expect(retired).toBeFalse();
-      expect(lumine.packages.getPackageLifecycleState("tasks")).toBe("deactivating");
+      await window.conditionPromise(() => child.kill.mock.callCount() > 0, "the shutdown signal");
+      assert.equal(retired, false);
+      assert.equal(lumine.packages.getPackageLifecycleState("tasks"), "deactivating");
     } finally {
       child.emit("close", null, "SIGTERM");
       await deactivation;
     }
-    expect(job.state).toBe("cancelled");
+    assert.equal(job.state, "cancelled");
   });
 
   it("includes a running asynchronous output operation in the window unload drain", async () => {
@@ -203,15 +204,16 @@ describe("Tasks task generation and shutdown", () => {
     const retirement = manager.prepareToUnloadWindow(unload.signal).then(() => (ready = true));
     try {
       await tick();
-      expect(ready).toBeFalse();
-      await expectAsync(manager.withOutputLocks([output], () => {})).toBeRejectedWithError(
-        "Tasks is shutting down.",
+      assert.equal(ready, false);
+      await assert.rejects(
+        manager.withOutputLocks([output], () => {}),
+        (error) => error instanceof Error && error.message === "Tasks is shutting down.",
       );
     } finally {
       finish();
       await Promise.all([cleanup, retirement]);
     }
-    expect(ready).toBeTrue();
+    assert.equal(ready, true);
   });
 
   it("cancels a job still discovering its output reservations during window unload", async () => {
@@ -225,18 +227,25 @@ describe("Tasks task generation and shutdown", () => {
     await entered;
     const unload = new AbortController();
     await manager.prepareToUnloadWindow(unload.signal);
-    expect(job.state).toBe("cancelled");
+    assert.equal(job.state, "cancelled");
     finishDescription({ cmd: "fixture", outputLocks: [path.join(__dirname, "unload-output")] });
     await tick();
-    expect(spawn).not.toHaveBeenCalled();
+    assert.equal(spawn.mock.callCount(), 0);
   });
 
   if (process.platform === "win32") {
-    it("keeps refusing graceful unload when an exclusive compiler tree cannot be verified", async () => {
+    it("keeps refusing graceful unload when an exclusive compiler tree cannot be verified", async (t) => {
       provider.getExclusiveOutput = () => path.join(__dirname, "unverified-shutdown-output");
-      const release = jasmine.createSpy("retire output lease");
-      provider.retireExecution = jasmine.createSpy("clean compiler temporary files");
-      spyOn(require("../lib/output-lease"), "acquireOutputLocks").and.resolveTo({ release });
+      const release = t.mock.fn();
+      provider.retireExecution = t.mock.fn();
+      t.mock.method(
+        require("../../lib/output-lease"),
+        "acquireOutputLocks",
+        (
+          (value) => () =>
+            Promise.resolve(value)
+        )({ release }),
+      );
       const job = run();
       await started(job);
       const child = job.process;
@@ -247,21 +256,28 @@ describe("Tasks task generation and shutdown", () => {
       child.emit("close", 0, null);
       sweep.emit("close", 128, null);
 
-      await expectAsync(retirement).toBeRejectedWithError(/taskkill 128/);
-      expect(release).toHaveBeenCalledOnceWith(job.terminationError);
-      expect(provider.retireExecution).not.toHaveBeenCalled();
+      await assert.rejects(
+        retirement,
+        (error) => error instanceof Error && /taskkill 128/.test(error.message),
+      );
+      assert.deepEqual(
+        release.mock.calls.map((call) => call.arguments),
+        [[job.terminationError]],
+      );
+      assert.equal(provider.retireExecution.mock.callCount(), 0);
       unload.abort();
       const retry = new AbortController();
-      await expectAsync(manager.prepareToUnloadWindow(retry.signal)).toBeRejectedWithError(
-        /taskkill 128/,
+      await assert.rejects(
+        manager.prepareToUnloadWindow(retry.signal),
+        (error) => error instanceof Error && /taskkill 128/.test(error.message),
       );
       retry.abort();
     });
   }
 
-  it("kills a POSIX descendant that ignores SIGTERM after its compiler parent exits", async () => {
+  it("kills a POSIX descendant that ignores SIGTERM after its compiler parent exits", async (t) => {
     if (process.platform === "win32") {
-      pending("POSIX process groups are exercised on Linux and macOS.");
+      t.skip("POSIX process groups are exercised on Linux and macOS.");
       return;
     }
     const descendantSource = [
@@ -297,11 +313,11 @@ describe("Tasks task generation and shutdown", () => {
         "compiler descendant ready",
       );
       descendant = Number.parseInt(job.stdout, 10);
-      expect(alive(descendant)).toBeTrue();
+      assert.equal(alive(descendant), true);
       job.stop();
       await job.completion;
       await window.conditionPromise(() => !alive(descendant), "SIGTERM-resistant descendant exit");
-      expect(job.state).toBe("cancelled");
+      assert.equal(job.state, "cancelled");
     } finally {
       job.stop();
       if (descendant && alive(descendant)) process.kill(descendant, "SIGKILL");

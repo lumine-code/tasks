@@ -1,20 +1,29 @@
-/* global advanceClock */
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
 const path = require("node:path");
 const childProcess = require("node:child_process");
 const { Disposable, CompositeDisposable } = require("lumine");
-const windowService = require("./helpers/window-service");
+const windowService = require("../helpers/window-service");
 
 describe("Tasks consumed service ownership", () => {
   let main, leases, bars, StatusBarView;
   const tiles = (bar) =>
     bar.getLeftTiles().filter((tile) => tile.getItem().matches?.(".tasks-status"));
 
-  beforeEach(async () => {
-    jasmine.attachToDOM(lumine.workspace.getElement());
+  beforeEach(async (t) => {
+    globalThis.attachToDOM(lumine.workspace.getElement());
     const status = await lumine.packages.activatePackage("status-bar");
     StatusBarView = status.mainModule.statusBar.constructor;
     main = (await lumine.packages.activatePackage("tasks")).mainModule;
-    spyOn(main, "refreshTargets").and.resolveTo([]);
+    t.mock.method(
+      main,
+      "refreshTargets",
+      (
+        (value) => () =>
+          Promise.resolve(value)
+      )([]),
+    );
     lumine.config.set("tasks.statusBar", false);
     leases = new CompositeDisposable();
     bars = [];
@@ -29,7 +38,7 @@ describe("Tasks consumed service ownership", () => {
   function bar() {
     const value = new StatusBarView();
     bars.push(value);
-    jasmine.attachToDOM(value.element);
+    globalThis.attachToDOM(value.element);
     return value;
   }
 
@@ -39,17 +48,17 @@ describe("Tasks consumed service ownership", () => {
     return lease;
   }
 
-  function work() {
+  function work(t) {
     return {
-      add: jasmine.createSpy("add busy work"),
-      dispose: jasmine.createSpy("dispose busy work"),
+      add: t.mock.fn(),
+      dispose: t.mock.fn(),
     };
   }
 
-  function indie() {
+  function indie(t) {
     return {
-      setAllMessages: jasmine.createSpy("set indie messages"),
-      dispose: jasmine.createSpy("dispose indie"),
+      setAllMessages: t.mock.fn(),
+      dispose: t.mock.fn(),
     };
   }
 
@@ -66,35 +75,35 @@ describe("Tasks consumed service ownership", () => {
     const first = consumeStatus(a);
     const middle = consumeStatus(b);
     const last = consumeStatus(a);
-    expect(tiles(a).length).toBe(1);
-    expect(tiles(b).length).toBe(0);
+    assert.equal(tiles(a).length, 1);
+    assert.ok(tiles(b).length === 0);
     last.dispose();
-    expect(tiles(a).length).toBe(0);
-    expect(tiles(b).length).toBe(1);
+    assert.ok(tiles(a).length === 0);
+    assert.equal(tiles(b).length, 1);
     middle.dispose();
-    expect(tiles(a).length).toBe(1);
+    assert.equal(tiles(a).length, 1);
     const duplicate = consumeStatus(a);
     first.dispose();
-    expect(tiles(a).length).toBe(1);
+    assert.equal(tiles(a).length, 1);
     duplicate.dispose();
-    expect(tiles(a).length).toBe(0);
+    assert.ok(tiles(a).length === 0);
   });
 
-  it("retires a staged tile before a reentrant provider moves the shared element", () => {
+  it("retires a staged tile before a reentrant provider moves the shared element", (t) => {
     lumine.config.set("tasks.statusBar", true);
     const a = bar(),
       b = bar();
     const add = a.addLeftTile.bind(a);
-    spyOn(a, "addLeftTile").and.callFake((options) => {
+    t.mock.method(a, "addLeftTile", (options) => {
       const tile = add(options);
       consumeStatus(b);
       return tile;
     });
     consumeStatus(a);
-    expect(tiles(a).length).toBe(0);
-    expect(tiles(b).length).toBe(1);
-    expect(main.statusTile.getItem()).toBe(main.statusElement);
-    expect(main.statusElement.closest("status-bar")).toBe(b.element);
+    assert.ok(tiles(a).length === 0);
+    assert.equal(tiles(b).length, 1);
+    assert.equal(main.statusTile.getItem(), main.statusElement);
+    assert.equal(main.statusElement.closest("status-bar"), b.element);
   });
 
   it("ignores a retained window observer from an activation that has retired", () => {
@@ -112,33 +121,35 @@ describe("Tasks consumed service ownership", () => {
     const edges = main.statusEdges.length;
     const staleBar = bar();
     leases.add(callback(staleBar));
-    expect(main.statusEdges.length).toBe(edges);
-    expect(tiles(staleBar).length).toBe(0);
+    assert.equal(main.statusEdges.length, edges);
+    assert.ok(tiles(staleBar).length === 0);
   });
 
-  it("keeps active work until a shared busy payload's final lease retires", () => {
-    const busy = work();
-    const value = { create: jasmine.createSpy("create busy").and.returnValue(busy) };
+  it("keeps active work until a shared busy payload's final lease retires", (t) => {
+    const busy = work(t);
+    const value = {
+      create: t.mock.fn(() => busy),
+    };
     const first = main.consumeBusySignal(value);
     const second = main.consumeBusySignal(value);
     leases.add(first, second);
     start();
-    expect(value.create).toHaveBeenCalledTimes(1);
+    assert.equal(value.create.mock.callCount(), 1);
     second.dispose();
-    expect(busy.dispose).not.toHaveBeenCalled();
+    assert.equal(busy.dispose.mock.callCount(), 0);
     first.dispose();
-    expect(busy.dispose).toHaveBeenCalledTimes(1);
+    assert.equal(busy.dispose.mock.callCount(), 1);
   });
 
   for (const boundary of ["create", "add"]) {
-    it(`releases staged busy work when ${boundary} retires its activation`, () => {
+    it(`releases staged busy work when ${boundary} retires its activation`, (t) => {
       const manager = main.manager;
-      const busy = work();
+      const busy = work(t);
       const retire = () => {
         main.deactivate();
         main.activate();
       };
-      if (boundary === "add") busy.add.and.callFake(retire);
+      if (boundary === "add") busy.add.mock.mockImplementation(retire);
       leases.add(
         main.consumeBusySignal({
           create: () => {
@@ -148,19 +159,19 @@ describe("Tasks consumed service ownership", () => {
         }),
       );
       start(manager);
-      expect(busy.dispose).toHaveBeenCalledTimes(1);
-      expect(main.busyJobs.size).toBe(0);
-      if (boundary === "create") expect(busy.add).not.toHaveBeenCalled();
+      assert.equal(busy.dispose.mock.callCount(), 1);
+      assert.ok(main.busyJobs.size === 0);
+      if (boundary === "create") assert.equal(busy.add.mock.callCount(), 0);
     });
   }
 
-  it("does not let old busy completion cleanup remove a new generation's job", () => {
+  it("does not let old busy completion cleanup remove a new generation's job", (t) => {
     const manager = main.manager;
-    const old = work();
-    const replacement = work();
+    const old = work(t);
+    const replacement = work(t);
     leases.add(main.consumeBusySignal({ create: () => old }));
     const job = start(manager, "same-id");
-    old.dispose.and.callFake(() => {
+    old.dispose.mock.mockImplementation(() => {
       main.deactivate();
       main.activate();
       leases.add(main.consumeBusySignal({ create: () => replacement }));
@@ -168,14 +179,14 @@ describe("Tasks consumed service ownership", () => {
     });
     job.state = "passed";
     manager.emitter.emit("did-finish-job", job);
-    expect(main.busyJobs.size).toBe(1);
-    expect(replacement.dispose).not.toHaveBeenCalled();
+    assert.equal(main.busyJobs.size, 1);
+    assert.equal(replacement.dispose.mock.callCount(), 0);
   });
 
-  it("keeps new busy work when a finishing status refresh replaces its activation", () => {
+  it("keeps new busy work when a finishing status refresh replaces its activation", (t) => {
     const manager = main.manager;
-    const old = work();
-    const replacement = work();
+    const old = work(t);
+    const replacement = work(t);
     leases.add(main.consumeBusySignal({ create: () => old }));
     const job = start(manager, "tasks-1");
     let replaced = false;
@@ -194,19 +205,19 @@ describe("Tasks consumed service ownership", () => {
     job.state = "passed";
     manager.emitter.emit("did-finish-job", job);
 
-    expect(replaced).toBeTrue();
-    expect(main.manager).not.toBe(manager);
-    expect(replacementJob.id).toBe(job.id);
-    expect(old.dispose).toHaveBeenCalledTimes(1);
-    expect(main.busyJobs.size).toBe(1);
-    expect(main.busyJobs.get(replacementJob.id)?.busy).toBe(replacement);
-    expect(replacement.dispose).not.toHaveBeenCalled();
+    assert.equal(replaced, true);
+    assert.notEqual(main.manager, manager);
+    assert.equal(replacementJob.id, job.id);
+    assert.equal(old.dispose.mock.callCount(), 1);
+    assert.equal(main.busyJobs.size, 1);
+    assert.equal(main.busyJobs.get(replacementJob.id)?.busy, replacement);
+    assert.equal(replacement.dispose.mock.callCount(), 0);
   });
 
-  it("creates one indie for a shared registry and owns distinct registry resources", () => {
-    const one = indie(),
-      two = indie();
-    const register = jasmine.createSpy("register indie").and.returnValue(one);
+  it("creates one indie for a shared registry and owns distinct registry resources", (t) => {
+    const one = indie(t),
+      two = indie(t);
+    const register = t.mock.fn(() => one);
     const first = main.consumeLinterRegistry(register);
     const second = main.consumeLinterRegistry(register);
     leases.add(
@@ -214,18 +225,18 @@ describe("Tasks consumed service ownership", () => {
       second,
       main.consumeLinterRegistry(() => two),
     );
-    expect(register).toHaveBeenCalledTimes(1);
+    assert.equal(register.mock.callCount(), 1);
     first.dispose();
-    expect(one.dispose).not.toHaveBeenCalled();
+    assert.equal(one.dispose.mock.callCount(), 0);
     second.dispose();
-    expect(one.dispose).toHaveBeenCalledTimes(1);
+    assert.equal(one.dispose.mock.callCount(), 1);
     main.deactivate();
-    expect(one.dispose).toHaveBeenCalledTimes(1);
-    expect(two.dispose).toHaveBeenCalledTimes(1);
+    assert.equal(one.dispose.mock.callCount(), 1);
+    assert.equal(two.dispose.mock.callCount(), 1);
   });
 
-  it("releases an indie returned after its factory retires the owner", () => {
-    const delegate = indie();
+  it("releases an indie returned after its factory retires the owner", (t) => {
+    const delegate = indie(t);
     leases.add(
       main.consumeLinterRegistry(() => {
         main.deactivate();
@@ -233,12 +244,12 @@ describe("Tasks consumed service ownership", () => {
         return delegate;
       }),
     );
-    expect(delegate.dispose).toHaveBeenCalledTimes(1);
-    expect(delegate.setAllMessages).not.toHaveBeenCalled();
-    expect(main.linterEdges.length).toBe(0);
+    assert.equal(delegate.dispose.mock.callCount(), 1);
+    assert.equal(delegate.setAllMessages.mock.callCount(), 0);
+    assert.ok(main.linterEdges.length === 0);
   });
 
-  it("publishes detached diagnostic snapshots and skips unchanged message references", () => {
+  it("publishes detached diagnostic snapshots and skips unchanged message references", (t) => {
     const diagnostic = {
       severity: "warning",
       excerpt: "Original",
@@ -250,27 +261,34 @@ describe("Tasks consumed service ownership", () => {
         ],
       },
     };
-    spyOn(main.manager, "getMessages").and.returnValue([diagnostic]);
-    const delegate = indie();
-    delegate.setAllMessages.and.callFake((messages) => {
+    t.mock.method(
+      main.manager,
+      "getMessages",
+      (
+        (value) => () =>
+          value
+      )([diagnostic]),
+    );
+    const delegate = indie(t);
+    delegate.setAllMessages.mock.mockImplementation((messages) => {
       messages[0].excerpt = "Consumer edit";
     });
     leases.add(main.consumeLinterRegistry(() => delegate));
     main.publishDiagnostics();
-    expect(delegate.setAllMessages).toHaveBeenCalledTimes(1);
-    expect(diagnostic.excerpt).toBe("Original");
+    assert.equal(delegate.setAllMessages.mock.callCount(), 1);
+    assert.equal(diagnostic.excerpt, "Original");
   });
 
-  it("restarts publication with the newest diagnostics after a reentrant update", () => {
+  it("restarts publication with the newest diagnostics after a reentrant update", (t) => {
     let messages = [];
-    spyOn(main.manager, "getMessages").and.callFake(() => messages);
-    const one = indie(),
-      two = indie();
+    t.mock.method(main.manager, "getMessages", () => messages);
+    const one = indie(t),
+      two = indie(t);
     leases.add(
       main.consumeLinterRegistry(() => one),
       main.consumeLinterRegistry(() => two),
     );
-    one.setAllMessages.and.callFake((snapshot) => {
+    one.setAllMessages.mock.mockImplementation((snapshot) => {
       if (snapshot[0]?.excerpt === "Intermediate") {
         messages = [{ excerpt: "Newest" }];
         main.publishDiagnostics();
@@ -278,14 +296,24 @@ describe("Tasks consumed service ownership", () => {
     });
     messages = [{ excerpt: "Intermediate" }];
     main.publishDiagnostics();
-    expect(two.setAllMessages.calls.mostRecent().args).toEqual([[{ excerpt: "Newest" }]]);
-    expect(two.setAllMessages.calls.allArgs()).not.toContain([[{ excerpt: "Intermediate" }]]);
+    assert.deepEqual(two.setAllMessages.mock.calls.at(-1).arguments, [[{ excerpt: "Newest" }]]);
+    assert.ok(
+      !((items, expected) => items.some((item) => isDeepStrictEqual(item, expected)))(
+        two.setAllMessages.mock.calls.map((call) => call.arguments),
+        [[{ excerpt: "Intermediate" }]],
+      ),
+    );
   });
 
-  it("does not start compilers or busy work while binding services and querying state", () => {
-    const spawn = spyOn(childProcess, "spawn");
-    const create = jasmine.createSpy("create busy").and.returnValue(work());
-    const prepare = jasmine.createSpy("prepare plan");
+  it("does not start compilers or busy work while binding services and querying state", (t) => {
+    const spawn = t.mock.method(childProcess, "spawn", () => {});
+    const create = t.mock.fn(
+      (
+        (value) => () =>
+          value
+      )(work(t)),
+    );
+    const prepare = t.mock.fn();
     const manager = main.provideTasks();
     leases.add(
       manager.registerProvider({
@@ -297,7 +325,7 @@ describe("Tasks consumed service ownership", () => {
     );
     leases.add(
       main.consumeBusySignal({ create }),
-      main.consumeLinterRegistry(() => indie()),
+      main.consumeLinterRegistry(() => indie(t)),
     );
     manager.getJobs();
     manager.getLogs();
@@ -305,15 +333,15 @@ describe("Tasks consumed service ownership", () => {
     manager.getObserved();
     manager.getArtifacts(path.resolve("query.tex"));
     main.publishDiagnostics();
-    expect(prepare).not.toHaveBeenCalled();
-    expect(create).not.toHaveBeenCalled();
-    expect(spawn).not.toHaveBeenCalled();
+    assert.equal(prepare.mock.callCount(), 0);
+    assert.equal(create.mock.callCount(), 0);
+    assert.equal(spawn.mock.callCount(), 0);
   });
 
-  it("does not register buffer listeners through a copied retired observation callback", () => {
+  it("does not register buffer listeners through a copied retired observation callback", (t) => {
     const observe = lumine.workspace.observeTextEditorBuffers.bind(lumine.workspace);
     let callback;
-    spyOn(lumine.workspace, "observeTextEditorBuffers").and.callFake((create) => {
+    t.mock.method(lumine.workspace, "observeTextEditorBuffers", (create) => {
       callback = create;
       return observe(create);
     });
@@ -324,28 +352,30 @@ describe("Tasks consumed service ownership", () => {
     main.activate();
     const editor = lumine.workspace.buildTextEditor();
     const buffer = editor.getBuffer();
-    const grammar = spyOn(buffer, "onDidChangeLanguageMode").and.callThrough();
-    const pathChange = spyOn(buffer, "onDidChangePath").and.callThrough();
+    const grammar = t.mock.method(buffer, "onDidChangeLanguageMode");
+    const pathChange = t.mock.method(buffer, "onDidChangePath");
     try {
       retired(buffer, () => editor);
-      expect(grammar).not.toHaveBeenCalled();
-      expect(pathChange).not.toHaveBeenCalled();
+      assert.equal(grammar.mock.callCount(), 0);
+      assert.equal(pathChange.mock.callCount(), 0);
       const current = callback(buffer, () => editor);
-      expect(grammar).toHaveBeenCalledTimes(1);
-      expect(pathChange).toHaveBeenCalledTimes(1);
-      expect(main.buildSources.has(buffer)).toBeTrue();
+      assert.equal(grammar.mock.callCount(), 1);
+      assert.equal(pathChange.mock.callCount(), 1);
+      assert.equal(main.buildSources.has(buffer), true);
       current.dispose();
-      expect(main.buildSources.has(buffer)).toBeFalse();
-      expect(grammar.calls.first().returnValue.disposed).toBeTrue();
-      expect(pathChange.calls.first().returnValue.disposed).toBeTrue();
+      assert.equal(main.buildSources.has(buffer), false);
+      assert.equal(grammar.mock.calls.at(0).result.disposed, true);
+      assert.equal(pathChange.mock.calls.at(0).result.disposed, true);
     } finally {
       editor.destroy();
     }
   });
 
-  it("ignores copied configuration callbacks and queued refreshes from a retired activation", () => {
+  it("ignores copied configuration callbacks and queued refreshes from a retired activation", (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+
     let callback;
-    spyOn(lumine.project, "onDidChangeFiles").and.callFake((changed) => {
+    t.mock.method(lumine.project, "onDidChangeFiles", (changed) => {
       callback = changed;
       return new Disposable();
     });
@@ -357,31 +387,31 @@ describe("Tasks consumed service ownership", () => {
     main.deactivate();
     main.activate();
     const current = callback;
-    main.refreshTargets.calls.reset();
-    advanceClock(150);
-    expect(main.refreshTargets).not.toHaveBeenCalled();
+    main.refreshTargets.mock.resetCalls();
+    t.mock.timers.tick(150);
+    assert.equal(main.refreshTargets.mock.callCount(), 0);
     retired(events);
-    advanceClock(150);
-    expect(main.refreshTargets).not.toHaveBeenCalled();
+    t.mock.timers.tick(150);
+    assert.equal(main.refreshTargets.mock.callCount(), 0);
     current(events);
-    advanceClock(150);
-    expect(main.refreshTargets).toHaveBeenCalledTimes(1);
-    expect(main.refreshTargets).toHaveBeenCalledWith();
+    t.mock.timers.tick(150);
+    assert.equal(main.refreshTargets.mock.callCount(), 1);
+    assert.ok(main.refreshTargets.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [])));
   });
 
-  it("suppresses a rejected status toggle after its activation is replaced", async () => {
-    const notify = spyOn(lumine.notifications, "addError");
+  it("suppresses a rejected status toggle after its activation is replaced", async (t) => {
+    const notify = t.mock.method(lumine.notifications, "addError", () => {});
     const panel = main.ensurePanel();
     let reject;
     const opening = new Promise((_resolve, fail) => {
       reject = fail;
     });
-    spyOn(panel, "toggle").and.returnValue(opening);
+    t.mock.method(panel, "toggle", () => opening);
     main.statusElement.click();
     main.deactivate();
     main.activate();
     reject(new Error("Obsolete panel toggle"));
     await opening.catch(() => {});
-    expect(notify).not.toHaveBeenCalled();
+    assert.equal(notify.mock.callCount(), 0);
   });
 });

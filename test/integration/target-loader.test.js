@@ -1,8 +1,11 @@
+const { describe, beforeEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
 const fs = require("node:fs");
 const fsPromises = require("node:fs/promises");
 const path = require("node:path");
 const temp = require("@lumine-code/fs-temp").track();
-const YamlLoader = require("../lib/yaml-loader");
+const YamlLoader = require("../../lib/yaml-loader");
 const {
   DEFAULT_CONFIG_PATH,
   normalizeConfigFiles,
@@ -12,12 +15,11 @@ const {
   loadConfigTargets,
   normalizeTarget,
   targetsFromDocument,
-} = require("../lib/target-loader");
+} = require("../../lib/target-loader");
 
 describe("tasks configuration loader", () => {
   let directory;
   beforeEach(() => {
-    jasmine.useRealClock();
     directory = fs.realpathSync.native(temp.mkdirSync("lumine-tasks-configs-"));
   });
 
@@ -32,22 +34,26 @@ describe("tasks configuration loader", () => {
   }
 
   it("keeps the canonical config first and normalizes unique additional relative paths", () => {
-    expect(DEFAULT_CONFIG_PATH).toBe(".lumine/tasks.json");
-    expect(normalizeConfigFiles()).toEqual([DEFAULT_CONFIG_PATH]);
-    expect(
+    assert.equal(DEFAULT_CONFIG_PATH, ".lumine/tasks.json");
+    assert.deepEqual(normalizeConfigFiles(), [DEFAULT_CONFIG_PATH]);
+    assert.deepEqual(
       normalizeConfigFiles([
         "tasks.json",
         "./config\\tasks.yaml",
         "config/./tasks.yaml",
         DEFAULT_CONFIG_PATH,
       ]),
-    ).toEqual([DEFAULT_CONFIG_PATH, "tasks.json", "config/tasks.yaml"]);
-    expect(normalizeConfigFiles(["project.tasks"])).toEqual([DEFAULT_CONFIG_PATH, "project.tasks"]);
+      [DEFAULT_CONFIG_PATH, "tasks.json", "config/tasks.yaml"],
+    );
+    assert.deepEqual(normalizeConfigFiles(["project.tasks"]), [
+      DEFAULT_CONFIG_PATH,
+      "project.tasks",
+    ]);
     if (process.platform === "win32")
-      expect(normalizeConfigFiles([".LUMINE/TASKS.JSON"])).toEqual([DEFAULT_CONFIG_PATH]);
+      assert.deepEqual(normalizeConfigFiles([".LUMINE/TASKS.JSON"]), [DEFAULT_CONFIG_PATH]);
   });
 
-  it("rejects invalid additional config settings before discovery", async () => {
+  it("rejects invalid additional config settings before discovery", async (t) => {
     for (const value of [
       null,
       "tasks.json",
@@ -70,17 +76,21 @@ describe("tasks configuration loader", () => {
       ["configs/"],
       ["."],
     ])
-      expect(() => normalizeConfigFiles(value)).toThrowError(TypeError, /additionalFiles/);
-    const crawl = spyOn(lumine.project, "crawl");
-    await expectAsync(
+      assert.throws(
+        () => normalizeConfigFiles(value),
+        (error) => error instanceof TypeError && /additionalFiles/.test(error.message),
+      );
+    const crawl = t.mock.method(lumine.project, "crawl", () => {});
+    await assert.rejects(
       loadConfigTargets(directory, { additionalFiles: ["../tasks.json"] }),
-    ).toBeRejectedWithError(TypeError, /additionalFiles\[0\]/);
-    expect(crawl).not.toHaveBeenCalled();
+      (error) => error instanceof TypeError && /additionalFiles\[0\]/.test(error.message),
+    );
+    assert.equal(crawl.mock.callCount(), 0);
   });
 
   it("matches exact trailing segments and requires explicit basename matching", () => {
-    expect(isConfigPath(path.join(directory, "nested", ".lumine", "tasks.json"))).toBeTrue();
-    expect(isConfigPath("C:\\project\\nested\\.lumine\\tasks.json")).toBeTrue();
+    assert.equal(isConfigPath(path.join(directory, "nested", ".lumine", "tasks.json")), true);
+    assert.equal(isConfigPath("C:\\project\\nested\\.lumine\\tasks.json"), true);
     for (const candidate of [
       "tasks.json",
       "nested/tasks.json",
@@ -89,12 +99,12 @@ describe("tasks configuration loader", () => {
       ".lumine/nested/tasks.json",
       ".lumine/tasks.json/other",
     ])
-      expect(isConfigPath(candidate)).toBeFalse();
+      assert.equal(isConfigPath(candidate), false);
     const configured = normalizeConfigFiles(["config/tasks.json"]);
-    expect(isConfigPath("nested/config/tasks.json", configured)).toBeTrue();
-    expect(isConfigPath("nested/other-config/tasks.json", configured)).toBeFalse();
-    expect(isConfigPath("nested/tasks.json", normalizeConfigFiles(["tasks.json"]))).toBeTrue();
-    expect(isConfigPath("nested/mytasks.json", normalizeConfigFiles(["tasks.json"]))).toBeFalse();
+    assert.equal(isConfigPath("nested/config/tasks.json", configured), true);
+    assert.equal(isConfigPath("nested/other-config/tasks.json", configured), false);
+    assert.equal(isConfigPath("nested/tasks.json", normalizeConfigFiles(["tasks.json"])), true);
+    assert.equal(isConfigPath("nested/mytasks.json", normalizeConfigFiles(["tasks.json"])), false);
   });
 
   it("loads canonical root and nested configurations in deterministic order", async () => {
@@ -107,13 +117,19 @@ describe("tasks configuration loader", () => {
     writeConfig("", "not a configured JSON document", "tasks.json");
     writeConfig("", "not a configured JSON document", ".lumine-build.json");
     const targets = await loadConfigTargets(directory);
-    expect(targets.map((target) => target.name)).toEqual(["Root", "First", "Second", "Last"]);
-    expect(targets.map((target) => target.source)).toEqual([
-      ".lumine/tasks.json",
-      "a/.lumine/tasks.json",
-      "a/.lumine/tasks.json",
-      "z/deep/.lumine/tasks.json",
-    ]);
+    assert.deepEqual(
+      targets.map((target) => target.name),
+      ["Root", "First", "Second", "Last"],
+    );
+    assert.deepEqual(
+      targets.map((target) => target.source),
+      [
+        ".lumine/tasks.json",
+        "a/.lumine/tasks.json",
+        "a/.lumine/tasks.json",
+        "z/deep/.lumine/tasks.json",
+      ],
+    );
   });
 
   it("merges every configured file without format precedence or duplicate canonical reads", async () => {
@@ -123,14 +139,11 @@ describe("tasks configuration loader", () => {
     writeConfig("nested", { name: "Canonical nested", cmd: "node" });
     writeConfig("nested", { name: "JSON nested extra", cmd: "node" }, "tasks.json");
     const options = { additionalFiles: ["tasks.json", ".lumine/tasks.yaml", DEFAULT_CONFIG_PATH] };
-    expect((await findConfigs(directory, options)).length).toBe(5);
-    expect((await loadConfigTargets(directory, options)).map((target) => target.name)).toEqual([
-      "Canonical root",
-      "YAML extra",
-      "Canonical nested",
-      "JSON nested extra",
-      "JSON extra",
-    ]);
+    assert.equal((await findConfigs(directory, options)).length, 5);
+    assert.deepEqual(
+      (await loadConfigTargets(directory, options)).map((target) => target.name),
+      ["Canonical root", "YAML extra", "Canonical nested", "JSON nested extra", "JSON extra"],
+    );
   });
 
   it("anchors canonical working directories beside .lumine while preserving physical provenance", async () => {
@@ -149,18 +162,18 @@ describe("tasks configuration loader", () => {
     const targets = await loadConfigTargets(directory);
     const taskDirectory = path.join(directory, "component");
     const configDirectory = path.dirname(configPath);
-    expect(targets[0].cwd).toBe(taskDirectory);
-    expect(targets[1].cwd).toBe(path.join(directory, "work"));
+    assert.equal(targets[0].cwd, taskDirectory);
+    assert.equal(targets[1].cwd, path.join(directory, "work"));
     for (const target of targets) {
-      expect(target.configPath).toBe(configPath);
-      expect(target.configDirectory).toBe(configDirectory);
-      expect(target.taskDirectory).toBe(taskDirectory);
-      expect(target.projectPath).toBe(directory);
-      expect(target.source).toBe("component/.lumine/tasks.json");
+      assert.equal(target.configPath, configPath);
+      assert.equal(target.configDirectory, configDirectory);
+      assert.equal(target.taskDirectory, taskDirectory);
+      assert.equal(target.projectPath, directory);
+      assert.equal(target.source, "component/.lumine/tasks.json");
     }
     const expanded = expandTarget(targets[2], { projectPath: directory, editor: null });
-    expect(expanded.cwd).toBe(path.join(configDirectory, "out"));
-    expect(expanded.args).toEqual([directory, configPath, configDirectory]);
+    assert.equal(expanded.cwd, path.join(configDirectory, "out"));
+    assert.deepEqual(expanded.args, [directory, configPath, configDirectory]);
   });
 
   it("anchors relative expanded cwd to the canonical owning directory", async () => {
@@ -171,7 +184,8 @@ describe("tasks configuration loader", () => {
       getCursorBufferPosition: () => null,
       getSelectedText: () => "chosen",
     };
-    expect(expandTarget(target, { projectPath: directory, editor }).cwd).toBe(
+    assert.equal(
+      expandTarget(target, { projectPath: directory, editor }).cwd,
       path.join(directory, "component", "chosen"),
     );
   });
@@ -188,42 +202,44 @@ describe("tasks configuration loader", () => {
       "configs/extra.json",
     );
     const targets = await loadConfigTargets(directory, { additionalFiles: ["configs/extra.json"] });
-    expect(targets[0].cwd).toBe(path.dirname(configPath));
-    expect(targets[0].taskDirectory).toBe(path.dirname(configPath));
-    expect(targets[1].cwd).toBe(path.join(directory, "component", "work"));
+    assert.equal(targets[0].cwd, path.dirname(configPath));
+    assert.equal(targets[0].taskDirectory, path.dirname(configPath));
+    assert.equal(targets[1].cwd, path.join(directory, "component", "work"));
   });
 
   it("rereads config contents and applies changed additional-file settings without stale results", async () => {
     writeConfig("", { tasks: [{ name: "Canonical", cmd: "node" }] });
     const extra = writeConfig("", { name: "Optional", cmd: "node" }, "extra.json");
-    expect((await loadConfigTargets(directory)).map((target) => target.name)).toEqual([
-      "Canonical",
-    ]);
+    assert.deepEqual(
+      (await loadConfigTargets(directory)).map((target) => target.name),
+      ["Canonical"],
+    );
     const options = { additionalFiles: ["extra.json"] };
-    expect((await loadConfigTargets(directory, options)).map((target) => target.name)).toEqual([
-      "Canonical",
-      "Optional",
-    ]);
+    assert.deepEqual(
+      (await loadConfigTargets(directory, options)).map((target) => target.name),
+      ["Canonical", "Optional"],
+    );
     fs.writeFileSync(extra, JSON.stringify({ tasks: [{ name: "Changed", cmd: "node" }] }));
-    expect((await loadConfigTargets(directory, options)).map((target) => target.name)).toEqual([
-      "Canonical",
-      "Changed",
-    ]);
+    assert.deepEqual(
+      (await loadConfigTargets(directory, options)).map((target) => target.name),
+      ["Canonical", "Changed"],
+    );
     fs.unlinkSync(extra);
-    expect((await loadConfigTargets(directory, options)).map((target) => target.name)).toEqual([
-      "Canonical",
-    ]);
+    assert.deepEqual(
+      (await loadConfigTargets(directory, options)).map((target) => target.name),
+      ["Canonical"],
+    );
   });
 
-  it("deduplicates repeated crawl results and excludes paths outside its workspace root", async () => {
+  it("deduplicates repeated crawl results and excludes paths outside its workspace root", async (t) => {
     const config = writeConfig("", { cmd: "node" });
     const outside = path.join(path.dirname(directory), ".lumine", "tasks.json");
-    spyOn(lumine.project, "crawl").and.callFake(({ didFindPaths }) => {
+    t.mock.method(lumine.project, "crawl", ({ didFindPaths }) => {
       didFindPaths([config, outside, config]);
       didFindPaths([config]);
       return Promise.resolve();
     });
-    expect(await findConfigs(directory, { additionalFiles: ["tasks.json"] })).toEqual([config]);
+    assert.deepEqual(await findConfigs(directory, { additionalFiles: ["tasks.json"] }), [config]);
   });
 
   it("honors project ignored-name and VCS-ignore policies for nested canonical configs", async () => {
@@ -234,12 +250,15 @@ describe("tasks configuration loader", () => {
     writeConfig("visible/nested", { name: "Visible", cmd: "node" });
     lumine.config.set("core.ignoredNames", ["generated"]);
     lumine.config.set("core.excludeVcsIgnoredPaths", true);
-    expect((await loadConfigTargets(directory)).map((target) => target.name)).toEqual(["Visible"]);
+    assert.deepEqual(
+      (await loadConfigTargets(directory)).map((target) => target.name),
+      ["Visible"],
+    );
     lumine.config.set("core.excludeVcsIgnoredPaths", false);
-    expect((await loadConfigTargets(directory)).map((target) => target.name)).toEqual([
-      "VCS ignored",
-      "Visible",
-    ]);
+    assert.deepEqual(
+      (await loadConfigTargets(directory)).map((target) => target.name),
+      ["VCS ignored", "Visible"],
+    );
   });
 
   it("always excludes dependency and VCS metadata directories", async () => {
@@ -258,7 +277,10 @@ describe("tasks configuration loader", () => {
     writeConfig("ordinary", { name: "Ordinary", cmd: "node" });
     lumine.config.set("core.ignoredNames", []);
     lumine.config.set("core.excludeVcsIgnoredPaths", false);
-    expect((await loadConfigTargets(directory)).map((target) => target.name)).toEqual(["Ordinary"]);
+    assert.deepEqual(
+      (await loadConfigTargets(directory)).map((target) => target.name),
+      ["Ordinary"],
+    );
   });
 
   it("never follows directory symlinks or Windows junctions even when core follows links", async () => {
@@ -273,40 +295,52 @@ describe("tasks configuration loader", () => {
     fs.symlinkSync(path.join(directory, "real"), path.join(directory, "alias"), type);
     fs.symlinkSync(outside, path.join(directory, "outside"), type);
     lumine.config.set("core.followSymlinks", true);
-    expect((await loadConfigTargets(directory)).map((target) => target.name)).toEqual(["Real"]);
+    assert.deepEqual(
+      (await loadConfigTargets(directory)).map((target) => target.name),
+      ["Real"],
+    );
   });
 
-  it("does not open a symlink config even if a crawler reports it", async () => {
+  it("does not open a symlink config even if a crawler reports it", async (t) => {
     const config = writeConfig("", { cmd: "node" });
     const nativeLstat = fsPromises.lstat;
-    spyOn(fsPromises, "lstat").and.callFake((candidate, ...args) =>
+    t.mock.method(fsPromises, "lstat", (candidate, ...args) =>
       candidate === config
         ? Promise.resolve({ isFile: () => true, isSymbolicLink: () => true })
         : nativeLstat(candidate, ...args),
     );
-    const read = spyOn(fsPromises, "readFile").and.callThrough();
-    expect(await loadConfigTargets(directory)).toEqual([]);
-    expect(read.calls.allArgs().some(([candidate]) => candidate === config)).toBeFalse();
+    const read = t.mock.method(fsPromises, "readFile");
+    assert.deepEqual(await loadConfigTargets(directory), []);
+    assert.equal(
+      read.mock.calls.map((call) => call.arguments).some(([candidate]) => candidate === config),
+      false,
+    );
   });
 
-  it("rejects cancellation before starting discovery", async () => {
-    const crawl = spyOn(lumine.project, "crawl");
+  it("rejects cancellation before starting discovery", async (t) => {
+    const crawl = t.mock.method(lumine.project, "crawl", () => {});
     const controller = new AbortController();
     controller.abort();
-    await expectAsync(findConfigs(directory, { signal: controller.signal })).toBeRejectedWith(
-      controller.signal.reason,
+    await assert.rejects(
+      findConfigs(directory, { signal: controller.signal }),
+      (
+        (expected) => (error) =>
+          isDeepStrictEqual(error, expected)
+      )(controller.signal.reason),
     );
-    expect(crawl).not.toHaveBeenCalled();
+    assert.equal(crawl.mock.callCount(), 0);
   });
 
-  it("cancels an in-flight project crawl without waiting for it to finish", async () => {
+  it("cancels an in-flight project crawl without waiting for it to finish", async (t) => {
     let entered, options;
     const started = new Promise((resolve) => {
       entered = resolve;
     });
     const { promise: crawl, reject } = Promise.withResolvers();
-    crawl.cancel = jasmine.createSpy("cancel crawl").and.throwError("Unable to cancel crawl");
-    spyOn(lumine.project, "crawl").and.callFake((value) => {
+    crawl.cancel = t.mock.fn(() => {
+      throw new Error("Unable to cancel crawl");
+    });
+    t.mock.method(lumine.project, "crawl", (value) => {
       options = value;
       entered();
       return crawl;
@@ -314,44 +348,56 @@ describe("tasks configuration loader", () => {
     const controller = new AbortController();
     const pending = findConfigs(directory, { signal: controller.signal });
     await started;
-    expect(options.inclusion).toBe("**");
-    expect(options.followSymlinks).toBe(false);
+    assert.equal(options.inclusion, "**");
+    assert.equal(options.followSymlinks, false);
     const reason = new Error("Stop configuration discovery");
     controller.abort(reason);
-    await expectAsync(pending).toBeRejectedWith(reason);
-    expect(crawl.cancel).toHaveBeenCalledTimes(1);
+    await assert.rejects(
+      pending,
+      (
+        (expected) => (error) =>
+          isDeepStrictEqual(error, expected)
+      )(reason),
+    );
+    assert.equal(crawl.cancel.mock.callCount(), 1);
     options.didFindPaths([path.join(directory, ".lumine", "tasks.json")]);
     reject(new Error("Project crawl failed after cancellation"));
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
 
-  it("does not load another config after cancellation during the first read", async () => {
+  it("does not load another config after cancellation during the first read", async (t) => {
     const first = writeConfig("", { cmd: "node" });
     writeConfig("nested", { cmd: "node" });
     const controller = new AbortController();
     const reason = new Error("Stop reading task configurations");
     const readFile = fsPromises.readFile;
-    const reading = spyOn(fsPromises, "readFile").and.callFake(async (...args) => {
+    const reading = t.mock.method(fsPromises, "readFile", async (...args) => {
       const contents = await readFile(...args);
       if (args[0] === first) controller.abort(reason);
       return contents;
     });
-    await expectAsync(loadConfigTargets(directory, { signal: controller.signal })).toBeRejectedWith(
-      reason,
+    await assert.rejects(
+      loadConfigTargets(directory, { signal: controller.signal }),
+      (
+        (expected) => (error) =>
+          isDeepStrictEqual(error, expected)
+      )(reason),
     );
-    expect(
-      reading.calls
-        .allArgs()
+    assert.deepEqual(
+      reading.mock.calls
+        .map((call) => call.arguments)
         .map(([filePath]) => filePath)
         .filter((filePath) => isConfigPath(filePath)),
-    ).toEqual([first]);
+      [first],
+    );
   });
 
   it("identifies malformed tasks with their project-relative canonical config path", async () => {
     writeConfig("nested", { tasks: [{ cmd: "node", args: "invalid" }] });
-    await expectAsync(loadConfigTargets(directory)).toBeRejectedWithError(
-      TypeError,
-      /nested\/\.lumine\/tasks\.json.*args/,
+    await assert.rejects(
+      loadConfigTargets(directory),
+      (error) =>
+        error instanceof TypeError && /nested\/\.lumine\/tasks\.json.*args/.test(error.message),
     );
   });
 
@@ -360,42 +406,49 @@ describe("tasks configuration loader", () => {
       tasks: [{ name: "Test", cmd: "node", args: ["--test"], cwd: "sub", env: { MODE: "test" } }],
     });
     const targets = await loadConfigTargets(directory);
-    expect(targets[0].name).toBe("Test");
-    expect(targets[0].cwd).toBe(path.join(directory, "sub"));
-    expect(targets[0].env).toEqual({ MODE: "test" });
-    expect(targetsFromDocument({ tasks: [] }, directory, "config")).toEqual([]);
-    expect(() => targetsFromDocument({ tasks: {} }, directory, "config")).toThrowError(
-      TypeError,
-      /tasks must be an array/,
+    assert.equal(targets[0].name, "Test");
+    assert.equal(targets[0].cwd, path.join(directory, "sub"));
+    assert.deepEqual(targets[0].env, { MODE: "test" });
+    assert.deepEqual(targetsFromDocument({ tasks: [] }, directory, "config"), []);
+    assert.throws(
+      () => targetsFromDocument({ tasks: {} }, directory, "config"),
+      (error) => error instanceof TypeError && /tasks must be an array/.test(error.message),
     );
-    expect(() =>
-      targetsFromDocument({ targets: [{ cmd: "node" }] }, directory, "config"),
-    ).toThrowError(TypeError, /cmd/);
-    expect(() => targetsFromDocument({ tasks: [null] }, directory, "config")).toThrowError(
-      TypeError,
-      /must be an object/,
+    assert.throws(
+      () => targetsFromDocument({ targets: [{ cmd: "node" }] }, directory, "config"),
+      (error) => error instanceof TypeError && /cmd/.test(error.message),
+    );
+    assert.throws(
+      () => targetsFromDocument({ tasks: [null] }, directory, "config"),
+      (error) => error instanceof TypeError && /must be an object/.test(error.message),
     );
   });
 
-  it("loads only explicitly configured YAML and keeps JSON independent of its parser", async () => {
-    const loading = spyOn(YamlLoader.prototype, "load").and.callThrough();
+  it("loads only explicitly configured YAML and keeps JSON independent of its parser", async (t) => {
+    const loading = t.mock.method(YamlLoader.prototype, "load");
     writeConfig("", { tasks: [{ name: "JSON", cmd: "node" }] });
     writeConfig("", "name: YAML\ncmd: node\n", ".lumine/tasks.yaml");
-    expect((await loadConfigTargets(directory)).map((target) => target.name)).toEqual(["JSON"]);
-    expect(loading).not.toHaveBeenCalled();
+    assert.deepEqual(
+      (await loadConfigTargets(directory)).map((target) => target.name),
+      ["JSON"],
+    );
+    assert.equal(loading.mock.callCount(), 0);
     const targets = await loadConfigTargets(directory, { additionalFiles: [".lumine/tasks.yaml"] });
-    expect(targets.map((target) => target.name)).toEqual(["JSON", "YAML"]);
-    expect(loading).toHaveBeenCalledTimes(1);
+    assert.deepEqual(
+      targets.map((target) => target.name),
+      ["JSON", "YAML"],
+    );
+    assert.equal(loading.mock.callCount(), 1);
   });
 
-  it("does not parse explicit YAML after cancellation during its import", async () => {
+  it("does not parse explicit YAML after cancellation during its import", async (t) => {
     writeConfig("", "name: YAML\ncmd: node\n", "tasks.yaml");
     let release, entered;
     const importing = new Promise((resolve) => {
       entered = resolve;
     });
-    const parser = { parse: jasmine.createSpy("parse") };
-    spyOn(YamlLoader.prototype, "load").and.callFake(() => {
+    const parser = { parse: t.mock.fn() };
+    t.mock.method(YamlLoader.prototype, "load", () => {
       entered();
       return new Promise((resolve) => {
         release = resolve;
@@ -409,20 +462,28 @@ describe("tasks configuration loader", () => {
     await importing;
     controller.abort();
     release(parser);
-    await expectAsync(pending).toBeRejectedWith(controller.signal.reason);
-    expect(parser.parse).not.toHaveBeenCalled();
+    await assert.rejects(
+      pending,
+      (
+        (expected) => (error) =>
+          isDeepStrictEqual(error, expected)
+      )(controller.signal.reason),
+    );
+    assert.equal(parser.parse.mock.callCount(), 0);
   });
 
   it("reports malformed explicit YAML with its relative filename", async () => {
     writeConfig("", "tasks: [\n", ".lumine/tasks.yml");
-    await expectAsync(
+    await assert.rejects(
       loadConfigTargets(directory, { additionalFiles: [".lumine/tasks.yml"] }),
-    ).toBeRejectedWithError(SyntaxError, /\.lumine\/tasks.yml:/);
+      (error) => error instanceof SyntaxError && /\.lumine\/tasks.yml:/.test(error.message),
+    );
   });
 
   it("rejects malformed targets with their source name", () => {
-    expect(() => normalizeTarget({ name: "Missing command" }, directory, "provider")).toThrowError(
-      /provider.*cmd/u,
+    assert.throws(
+      () => normalizeTarget({ name: "Missing command" }, directory, "provider"),
+      (error) => error instanceof Error && /provider.*cmd/u.test(error.message),
     );
   });
 
@@ -448,17 +509,17 @@ describe("tasks configuration loader", () => {
     };
     const plan = expandTarget(target, { editor, projectPath: directory });
     const cwd = path.join(directory, "component", "out");
-    expect(plan.cwd).toBe(cwd);
-    expect(plan.artifacts).toEqual([
+    assert.equal(plan.cwd, cwd);
+    assert.deepEqual(plan.artifacts, [
       { path: path.join(cwd, "annual report.txt.pdf"), kind: "pdf" },
       { path: path.join(directory, "summary.json"), kind: "json" },
     ]);
-    expect(plan.outputLocks).toEqual([
+    assert.deepEqual(plan.outputLocks, [
       path.join(cwd, "cache.db"),
       { path: path.join(directory, "source", "template"), mode: "shared" },
       { scope: "profile", mode: "exclusive" },
     ]);
-    expect(target.artifacts[0].path).toBe("{FILE_ACTIVE_NAME}.pdf");
+    assert.equal(target.artifacts[0].path, "{FILE_ACTIVE_NAME}.pdf");
   });
 
   it("rejects invalid output declarations and empty path expansions", () => {
@@ -469,9 +530,10 @@ describe("tasks configuration loader", () => {
       [{ path: "" }],
       [{ path: "\0", kind: "pdf" }],
     ]) {
-      expect(() =>
-        normalizeTarget({ cmd: "node", artifacts }, directory, "tasks.json"),
-      ).toThrowError(TypeError, /tasks\.json: artifacts/);
+      assert.throws(
+        () => normalizeTarget({ cmd: "node", artifacts }, directory, "tasks.json"),
+        (error) => error instanceof TypeError && /tasks\.json: artifacts/.test(error.message),
+      );
     }
     for (const outputLocks of [
       null,
@@ -482,16 +544,20 @@ describe("tasks configuration loader", () => {
       [{ scope: "directory" }],
       [{ scope: "profile", path: "report.pdf" }],
     ]) {
-      expect(() =>
-        normalizeTarget({ cmd: "node", outputLocks }, directory, "tasks.json"),
-      ).toThrowError(TypeError, /tasks\.json: outputLocks/);
+      assert.throws(
+        () => normalizeTarget({ cmd: "node", outputLocks }, directory, "tasks.json"),
+        (error) => error instanceof TypeError && /tasks\.json: outputLocks/.test(error.message),
+      );
     }
     const target = normalizeTarget(
       { cmd: "node", outputLocks: ["{FILE_ACTIVE}"] },
       directory,
       "tasks.json",
     );
-    expect(() => expandTarget(target, {})).toThrowError(TypeError, /tasks\.json: outputLocks\[0\]/);
+    assert.throws(
+      () => expandTarget(target, {}),
+      (error) => error instanceof TypeError && /tasks\.json: outputLocks\[0\]/.test(error.message),
+    );
   });
 
   it("defaults each task to file writes and preserves an explicit content observation mode", () => {
@@ -504,14 +570,20 @@ describe("tasks configuration loader", () => {
       directory,
       "tasks.json",
     );
-    expect(targets.map((target) => target.observationMode)).toEqual(["write", "write", "content"]);
+    assert.deepEqual(
+      targets.map((target) => target.observationMode),
+      ["write", "write", "content"],
+    );
   });
 
   it("rejects invalid task observation modes with the configuration source", () => {
     for (const observationMode of [null, false, "", "changed", "WRITE"])
-      expect(() =>
-        normalizeTarget({ cmd: "node", observationMode }, directory, "tasks.json"),
-      ).toThrowError(TypeError, /tasks\.json: observationMode must be 'write' or 'content'/);
+      assert.throws(
+        () => normalizeTarget({ cmd: "node", observationMode }, directory, "tasks.json"),
+        (error) =>
+          error instanceof TypeError &&
+          /tasks\.json: observationMode must be 'write' or 'content'/.test(error.message),
+      );
   });
 
   it("expands project, editor, selection, and cursor variables", () => {
@@ -534,29 +606,29 @@ describe("tasks configuration loader", () => {
 
     const expanded = expandTarget(target, { projectPath: directory, editor });
 
-    expect(expanded.cmd).toBe("run-3");
-    expect(expanded.args).toEqual([directory, "main.js", "selected", "5"]);
-    expect(expanded.env.ROOT).toBe(path.dirname(editorPath));
+    assert.equal(expanded.cmd, "run-3");
+    assert.deepEqual(expanded.args, [directory, "main.js", "selected", "5"]);
+    assert.equal(expanded.env.ROOT, path.dirname(editorPath));
   });
 
-  it("does not read an unrelated selection when the target does not use it", () => {
+  it("does not read an unrelated selection when the target does not use it", (t) => {
     const editor = {
       getPath: () => null,
       getCursorBufferPosition: () => null,
-      getSelectedText: jasmine
-        .createSpy("getSelectedText")
-        .and.throwError("unbounded selection read"),
+      getSelectedText: t.mock.fn(() => {
+        throw new Error("unbounded selection read");
+      }),
     };
     const target = normalizeTarget({ cmd: "node", args: ["--test"] }, directory, "provider");
-    expect(expandTarget(target, { projectPath: directory, editor }).args).toEqual(["--test"]);
-    expect(editor.getSelectedText).not.toHaveBeenCalled();
+    assert.deepEqual(expandTarget(target, { projectPath: directory, editor }).args, ["--test"]);
+    assert.equal(editor.getSelectedText.mock.callCount(), 0);
   });
 
-  it("reads a requested selection once across command, args, cwd and environment", () => {
+  it("reads a requested selection once across command, args, cwd and environment", (t) => {
     const editor = {
       getPath: () => null,
       getCursorBufferPosition: () => null,
-      getSelectedText: jasmine.createSpy("getSelectedText").and.returnValue("chosen"),
+      getSelectedText: t.mock.fn(() => "chosen"),
     };
     const target = normalizeTarget(
       {
@@ -569,23 +641,23 @@ describe("tasks configuration loader", () => {
       "provider",
     );
     const expanded = expandTarget(target, { projectPath: directory, editor });
-    expect(expanded.cmd).toBe("chosen");
-    expect(expanded.args).toEqual(["chosen", "chosen"]);
-    expect(expanded.cwd).toBe(path.resolve(directory, "chosen"));
-    expect(expanded.env.VALUE).toBe("chosen");
-    expect(editor.getSelectedText).toHaveBeenCalledTimes(1);
+    assert.equal(expanded.cmd, "chosen");
+    assert.deepEqual(expanded.args, ["chosen", "chosen"]);
+    assert.equal(expanded.cwd, path.resolve(directory, "chosen"));
+    assert.equal(expanded.env.VALUE, "chosen");
+    assert.equal(editor.getSelectedText.mock.callCount(), 1);
   });
 
-  it("rejects an explicitly requested oversized UTF-16 selection before materialization", () => {
+  it("rejects an explicitly requested oversized UTF-16 selection before materialization", (t) => {
     const limit = require("node:buffer").constants.MAX_STRING_LENGTH;
     const editor = {
       getPath: () => null,
       getCursorBufferPosition: () => null,
       getSelectedBufferRange: () => ({ start: { offset: 7 }, end: { offset: 7 + limit + 1 } }),
       getBuffer: () => ({ characterIndexForPosition: (point) => point.offset }),
-      getSelectedText: jasmine
-        .createSpy("getSelectedText")
-        .and.throwError("unbounded selection read"),
+      getSelectedText: t.mock.fn(() => {
+        throw new Error("unbounded selection read");
+      }),
     };
     const target = normalizeTarget({ cmd: "node", args: ["{SELECTION}"] }, directory, "provider");
     let failure;
@@ -594,9 +666,9 @@ describe("tasks configuration loader", () => {
     } catch (error) {
       failure = error;
     }
-    expect(failure instanceof RangeError).toBe(true);
-    expect(failure.code).toBe("ERR_BUILD_SELECTION_TOO_LARGE");
-    expect(failure.length).toBe(limit + 1);
-    expect(editor.getSelectedText).not.toHaveBeenCalled();
+    assert.equal(failure instanceof RangeError, true);
+    assert.equal(failure.code, "ERR_BUILD_SELECTION_TOO_LARGE");
+    assert.equal(failure.length, limit + 1);
+    assert.equal(editor.getSelectedText.mock.callCount(), 0);
   });
 });

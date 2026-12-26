@@ -1,5 +1,7 @@
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
 const path = require("node:path");
-const { parseErrors, patternsFor, toLinterMessages } = require("../lib/error-parser");
+const { parseErrors, patternsFor, toLinterMessages } = require("../../lib/error-parser");
 
 describe("build error parser", () => {
   it("extracts named file positions, severity, and messages", () => {
@@ -10,12 +12,12 @@ describe("build error parser", () => {
       process.cwd(),
     );
 
-    expect(errors.length).toBe(1);
-    expect(errors[0].file).toBe(path.resolve("src/main.js"));
-    expect(errors[0].line).toBe(12);
-    expect(errors[0].column).toBe(7);
-    expect(errors[0].severity).toBe("warning");
-    expect(errors[0].message).toBe("Unexpected value");
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0].file, path.resolve("src/main.js"));
+    assert.equal(errors[0].line, 12);
+    assert.equal(errors[0].column, 7);
+    assert.equal(errors[0].severity, "warning");
+    assert.equal(errors[0].message, "Unexpected value");
   });
 
   it("converts matches into current linter registry messages", () => {
@@ -31,14 +33,17 @@ describe("build error parser", () => {
       },
     ]);
 
-    expect(message.location.position).toEqual([
+    assert.deepEqual(message.location.position, [
       [1, 2],
       [1, 4],
     ]);
-    expect(message.excerpt).toBe("Failure");
+    assert.equal(message.excerpt, "Failure");
   });
 
   it("rejects error patterns without a pattern string", () => {
-    expect(() => patternsFor({ severity: "warning" })).toThrowError(/pattern/u);
+    assert.throws(
+      () => patternsFor({ severity: "warning" }),
+      (error) => error instanceof Error && /pattern/u.test(error.message),
+    );
   });
 });

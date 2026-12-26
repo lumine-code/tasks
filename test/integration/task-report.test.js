@@ -1,3 +1,5 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -19,8 +21,7 @@ describe("Current task reports and execution history", () => {
     },
   });
 
-  beforeEach(() => {
-    jasmine.useRealClock();
+  beforeEach((t) => {
     directory = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "task-reports-")));
     source = path.join(directory, "source.txt");
     child = path.join(directory, "child.txt");
@@ -28,7 +29,7 @@ describe("Current task reports and execution history", () => {
     fs.writeFileSync(child, "original child\n");
     children = [];
     handles = [];
-    spyOn(lumine.fileWatchClient, "watchFile").and.callFake((filePath) => {
+    t.mock.method(lumine.fileWatchClient, "watchFile", (filePath) => {
       let change, invalidate;
       const handle = {
         filePath,
@@ -42,14 +43,14 @@ describe("Current task reports and execution history", () => {
           return new Disposable();
         },
         onDidError: () => new Disposable(),
-        dispose: jasmine.createSpy("dispose"),
+        dispose: t.mock.fn(),
         change: (action) => change([{ action, path: filePath }]),
         recover: () => invalidate({ path: filePath, generation: 2 }),
       };
       handles.push(handle);
       return handle;
     });
-    spyOn(childProcess, "spawn").and.callFake(() => {
+    t.mock.method(childProcess, "spawn", () => {
       const process = new EventEmitter();
       process.stdout = new EventEmitter();
       process.stderr = new EventEmitter();
@@ -57,7 +58,7 @@ describe("Current task reports and execution history", () => {
       children.push(process);
       return process;
     });
-    manager = new (require("../lib/task-manager"))();
+    manager = new (require("../../lib/task-manager"))();
     provider = {
       id: "report-fixture",
       name: "Report fixture",
@@ -97,21 +98,21 @@ describe("Current task reports and execution history", () => {
   it("retires a deleted source report while retaining its job and log", async () => {
     const job = await complete();
     const historical = job.diagnostics;
-    expect(manager.getMessages()).toEqual(historical);
+    assert.deepEqual(manager.getMessages(), historical);
     fs.unlinkSync(source);
     handles[0].change("deleted");
     fs.writeFileSync(source, "replacement source\n");
-    expect(manager.getMessages()).toEqual([]);
-    expect(manager.getJob({ providerId: provider.id, filePath: source })).toBe(job);
-    expect(manager.getLogs()).toEqual([job]);
-    expect(job.diagnostics).toBe(historical);
-    expect(job.log.getText()).toContain("report-fixture");
-    expect(job.state).toBe("failed");
+    assert.deepEqual(manager.getMessages(), []);
+    assert.equal(manager.getJob({ providerId: provider.id, filePath: source }), job);
+    assert.deepEqual(manager.getLogs(), [job]);
+    assert.equal(job.diagnostics, historical);
+    assert.ok(job.log.getText().includes("report-fixture"));
+    assert.equal(job.state, "failed");
     provider.collectResult = () => ({ diagnostics: [] });
     const replacement = await complete();
-    expect(replacement).not.toBe(job);
-    expect(manager.getMessages()).toEqual([]);
-    expect(job.diagnostics).toBe(historical);
+    assert.notEqual(replacement, job);
+    assert.deepEqual(manager.getMessages(), []);
+    assert.equal(job.diagnostics, historical);
   });
 
   it("watches diagnostic subjects outside the canonical source", async () => {
@@ -119,9 +120,12 @@ describe("Current task reports and execution history", () => {
     const job = await complete();
     fs.unlinkSync(child);
     handles.find((handle) => handle.filePath === child).change("deleted");
-    expect(manager.getMessages()).toEqual([]);
-    expect(job.diagnostics[0].location.file).toBe(child);
-    expect(handles.every((handle) => handle.dispose.calls.count() === 1)).toBeTrue();
+    assert.deepEqual(manager.getMessages(), []);
+    assert.equal(job.diagnostics[0].location.file, child);
+    assert.equal(
+      handles.every((handle) => handle.dispose.mock.callCount() === 1),
+      true,
+    );
   });
 
   it("verifies known dependencies before publication even before watcher delivery", async () => {
@@ -137,10 +141,10 @@ describe("Current task reports and execution history", () => {
     fs.writeFileSync(child, "changed during compilation\n");
     release({ diagnostics: [diagnostic(child)] });
     await job.completion;
-    expect(manager.getMessages()).toEqual([]);
-    expect(job.diagnostics).toEqual([diagnostic(child)]);
-    expect(job.state).toBe("failed");
-    expect(job.log.state).toBe("failed");
+    assert.deepEqual(manager.getMessages(), []);
+    assert.deepEqual(job.diagnostics, [diagnostic(child)]);
+    assert.equal(job.state, "failed");
+    assert.equal(job.log.state, "failed");
   });
 
   it("keeps a preparation save as the compiler's initial source snapshot", async () => {
@@ -149,28 +153,28 @@ describe("Current task reports and execution history", () => {
       return { cmd: "report-fixture", cwd: directory };
     };
     const job = await complete();
-    expect(manager.getMessages()).toEqual(job.diagnostics);
+    assert.deepEqual(manager.getMessages(), job.diagnostics);
   });
 
   it("clears only current messages and releases their observations", async () => {
     const job = await complete();
     const historical = job.diagnostics;
     manager.clearMessages({ providerId: provider.id, filePath: source });
-    expect(manager.getMessages()).toEqual([]);
-    expect(job.diagnostics).toBe(historical);
-    expect(handles[0].dispose).toHaveBeenCalledTimes(1);
+    assert.deepEqual(manager.getMessages(), []);
+    assert.equal(job.diagnostics, historical);
+    assert.equal(handles[0].dispose.mock.callCount(), 1);
   });
 
   it("retains a valid report after removing its log and releases it on replacement", async () => {
     const job = await complete();
     manager.removeLog(job.id);
-    expect(manager.getMessages()).toEqual(job.diagnostics);
-    expect(handles[0].dispose).not.toHaveBeenCalled();
+    assert.deepEqual(manager.getMessages(), job.diagnostics);
+    assert.equal(handles[0].dispose.mock.callCount(), 0);
     const next = await start();
-    expect(handles[0].dispose).toHaveBeenCalledTimes(1);
+    assert.equal(handles[0].dispose.mock.callCount(), 1);
     handles[0].change("deleted");
     children[1].emit("close", 1, null);
     await next.completion;
-    expect(manager.getMessages()).toEqual(next.diagnostics);
+    assert.deepEqual(manager.getMessages(), next.diagnostics);
   });
 });

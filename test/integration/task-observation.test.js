@@ -1,3 +1,6 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -13,8 +16,7 @@ describe("Settled task source observation", () => {
     return process.platform === "win32" ? absolute.toLowerCase() : absolute;
   };
 
-  beforeEach(() => {
-    jasmine.useRealClock();
+  beforeEach((t) => {
     directory = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "task-observation-")));
     source = path.join(directory, "document.tex");
     dependency = path.join(directory, "chapter.tex");
@@ -25,8 +27,8 @@ describe("Settled task source observation", () => {
     handles = [];
     children = [];
     readiness = Promise.resolve();
-    errors = spyOn(lumine.notifications, "addError");
-    spyOn(lumine.fileWatchClient, "watchFile").and.callFake((filePath) => {
+    errors = t.mock.method(lumine.notifications, "addError", () => {});
+    t.mock.method(lumine.fileWatchClient, "watchFile", (filePath) => {
       const events = new EventEmitter();
       let disposed = false;
       const subscribe = (type, callback) => {
@@ -58,7 +60,7 @@ describe("Settled task source observation", () => {
       return handle;
     });
     const realSpawn = childProcess.spawn.bind(childProcess);
-    spyOn(childProcess, "spawn").and.callFake((command, args, options) => {
+    t.mock.method(childProcess, "spawn", (command, args, options) => {
       if (command !== "observation-fixture") return realSpawn(command, args, options);
       const child = new EventEmitter();
       child.stdout = new EventEmitter();
@@ -70,8 +72,8 @@ describe("Settled task source observation", () => {
       children.push(child);
       return child;
     });
-    manager = new (require("../lib/task-manager"))();
-    spyOn(manager, "automaticAllowed").and.returnValue(true);
+    manager = new (require("../../lib/task-manager"))();
+    t.mock.method(manager, "automaticAllowed", () => true);
     provider = {
       id: "observation-fixture",
       name: "Observation fixture",
@@ -106,7 +108,7 @@ describe("Settled task source observation", () => {
   }
 
   async function observe() {
-    expect(manager.setObserved({ providerId: provider.id, filePath: source }, true)).toBeTrue();
+    assert.equal(manager.setObserved({ providerId: provider.id, filePath: source }, true), true);
     const entry = manager.observed.get(manager.key(provider.id, source));
     await entry.observation.ready;
     await entry.observation.acknowledge();
@@ -119,8 +121,8 @@ describe("Settled task source observation", () => {
       "an observed execution to start",
     );
     const job = manager.getJobs().at(-1);
-    expect(job.reason).toBe("save");
-    expect(job.state).toBe("running");
+    assert.equal(job.reason, "save");
+    assert.equal(job.state, "running");
     return job;
   }
 
@@ -155,7 +157,7 @@ describe("Settled task source observation", () => {
         rewrite(change, running ? "first revision\n" : "original source\n");
         if (first) {
           await pause(250);
-          expect(children.length).toBe(1);
+          assert.equal(children.length, 1);
           await finish(first);
         }
         const next = await nextExecution(running ? 2 : 1);
@@ -163,9 +165,9 @@ describe("Settled task source observation", () => {
         await pause(200);
         await finish(next);
         await pause();
-        expect(children.length).toBe(running ? 2 : 1);
-        expect(manager.getJobs()).toEqual(first ? [first, next] : [next]);
-        expect(errors).not.toHaveBeenCalled();
+        assert.equal(children.length, running ? 2 : 1);
+        assert.deepEqual(manager.getJobs(), first ? [first, next] : [next]);
+        assert.equal(errors.mock.callCount(), 0);
       });
     }
   }
@@ -184,9 +186,9 @@ describe("Settled task source observation", () => {
       await pause(200);
       await finish(job);
       await pause();
-      expect(children.length).toBe(1);
-      expect(manager.getJobs()).toEqual([job]);
-      expect(errors).not.toHaveBeenCalled();
+      assert.equal(children.length, 1);
+      assert.deepEqual(manager.getJobs(), [job]);
+      assert.equal(errors.mock.callCount(), 0);
     });
   }
 
@@ -207,14 +209,14 @@ describe("Settled task source observation", () => {
           await pause(250);
           await finish(job);
         }
-        expect(fs.readFileSync(source, "utf8")).toBe("first revision\n");
+        assert.equal(fs.readFileSync(source, "utf8"), "first revision\n");
         const next = await nextExecution(2);
         hint();
         await finish(next);
         await pause();
-        expect(children.length).toBe(2);
-        expect(manager.getJobs()).toEqual([job, next]);
-        expect(errors).not.toHaveBeenCalled();
+        assert.equal(children.length, 2);
+        assert.deepEqual(manager.getJobs(), [job, next]);
+        assert.equal(errors.mock.callCount(), 0);
       });
     }
   }
@@ -225,15 +227,15 @@ describe("Settled task source observation", () => {
     write(source, "second revision\n");
     write(source, "third revision\n");
     await pause(250);
-    expect(children.length).toBe(1);
+    assert.equal(children.length, 1);
     await finish(first);
     const second = await nextExecution(2);
     hint();
     await pause(200);
     await finish(second);
     await pause();
-    expect(children.length).toBe(2);
-    expect(manager.getJobs()).toEqual([first, second]);
+    assert.equal(children.length, 2);
+    assert.deepEqual(manager.getJobs(), [first, second]);
   });
 
   it("retains a settled write during execution when the source returns to its previous contents", async () => {
@@ -241,16 +243,16 @@ describe("Settled task source observation", () => {
     const first = await changedExecution();
     write(source, "transient changed revision\n");
     await pause(200);
-    expect(await entry.observation.hasChanges()).toBeTrue();
+    assert.equal(await entry.observation.hasChanges(), true);
     write(source, "first revision\n");
     await pause(200);
-    expect(children.length).toBe(1);
+    assert.equal(children.length, 1);
     await finish(first);
     const second = await nextExecution(2);
     await finish(second);
     await pause();
-    expect(children.length).toBe(2);
-    expect(manager.getJobs()).toEqual([first, second]);
+    assert.equal(children.length, 2);
+    assert.deepEqual(manager.getJobs(), [first, second]);
   });
 
   for (const running of [false, true]) {
@@ -262,12 +264,12 @@ describe("Settled task source observation", () => {
       await pause(250);
       if (first) await finish(first);
       await pause();
-      expect(children.length).toBe(running ? 1 : 0);
+      assert.equal(children.length, running ? 1 : 0);
       write(source, "new content in optional content mode\n");
       const next = await nextExecution(running ? 2 : 1);
       await finish(next);
       await pause();
-      expect(manager.getJobs()).toEqual(first ? [first, next] : [next]);
+      assert.deepEqual(manager.getJobs(), first ? [first, next] : [next]);
     });
   }
 
@@ -275,30 +277,30 @@ describe("Settled task source observation", () => {
     provider.observationMode = "content";
     await observe();
     const request = { providerId: provider.id, filePath: dependency };
-    expect(manager.setObserved({ ...request, observationMode: "write" }, true)).toBeTrue();
+    assert.equal(manager.setObserved({ ...request, observationMode: "write" }, true), true);
     let entry = manager.observed.get(manager.key(provider.id, dependency));
     await entry.observation.ready;
     await entry.observation.acknowledge();
-    expect(manager.setObserved(request, true)).toBeFalse();
+    assert.equal(manager.setObserved(request, true), false);
     write(source, "original source\n");
     write(dependency, "original chapter\n");
     const first = await nextExecution();
-    expect(first.filePath).toBe(dependency);
+    assert.equal(first.filePath, dependency);
     await finish(first);
     await pause();
-    expect(children.length).toBe(1);
-    expect(manager.setObserved({ ...request, observationMode: "content" }, true)).toBeTrue();
+    assert.equal(children.length, 1);
+    assert.equal(manager.setObserved({ ...request, observationMode: "content" }, true), true);
     entry = manager.observed.get(manager.key(provider.id, dependency));
     await entry.observation.ready;
     write(dependency, "original chapter\n");
     await pause();
-    expect(children.length).toBe(1);
+    assert.equal(children.length, 1);
     write(source, "a real change in the other task\n");
     const second = await nextExecution(2);
-    expect(second.filePath).toBe(source);
+    assert.equal(second.filePath, source);
     await finish(second);
     await pause();
-    expect(manager.getJobs()).toEqual([first, second]);
+    assert.deepEqual(manager.getJobs(), [first, second]);
   });
 
   it("consumes a preparation save before spawning even when its hint arrives afterwards", async () => {
@@ -319,8 +321,8 @@ describe("Settled task source observation", () => {
     await pause(200);
     await finish(job);
     await pause();
-    expect(children.length).toBe(1);
-    expect(manager.getJobs()).toEqual([job]);
+    assert.equal(children.length, 1);
+    assert.deepEqual(manager.getJobs(), [job]);
   });
 
   for (const changed of [false, true]) {
@@ -335,36 +337,39 @@ describe("Settled task source observation", () => {
         await finish(second);
       }
       await pause();
-      expect(children.length).toBe(changed ? 2 : 1);
-      expect(manager.getJobs().length).toBe(changed ? 2 : 1);
+      assert.equal(children.length, changed ? 2 : 1);
+      assert.equal(manager.getJobs().length, changed ? 2 : 1);
     });
   }
 
   it("starts from a missing observed source when it is created", async () => {
     fs.unlinkSync(source);
     await observe();
-    expect(handles.some((handle) => key(handle.path) === key(source))).toBeTrue();
+    assert.equal(
+      handles.some((handle) => key(handle.path) === key(source)),
+      true,
+    );
     write(source, "created source\n", "created");
     const job = await nextExecution();
     await finish(job);
     await pause();
-    expect(children.length).toBe(1);
+    assert.equal(children.length, 1);
   });
 
   it("re-enables observation with a fresh baseline instead of replaying disabled changes", async () => {
     await observe();
     write(source, "pending disabled revision\n");
-    expect(manager.setObserved({ providerId: provider.id, filePath: source }, false)).toBeTrue();
+    assert.equal(manager.setObserved({ providerId: provider.id, filePath: source }, false), true);
     await pause();
-    expect(children.length).toBe(0);
+    assert.ok(children.length === 0);
     write(source, "changed while disabled\n");
     await observe();
     await pause(200);
-    expect(children.length).toBe(0);
+    assert.ok(children.length === 0);
     const job = await changedExecution();
     await finish(job);
     await pause();
-    expect(children.length).toBe(1);
+    assert.equal(children.length, 1);
   });
 
   it("disabling observation drops queued edits without stopping the current execution", async () => {
@@ -373,36 +378,36 @@ describe("Settled task source observation", () => {
     write(source, "queued revision\n");
     await pause(200);
     manager.setObserved({ providerId: provider.id, filePath: source }, false);
-    expect(job.state).toBe("running");
+    assert.equal(job.state, "running");
     await finish(job);
     await pause();
-    expect(job.state).toBe("passed");
-    expect(children.length).toBe(1);
+    assert.equal(job.state, "passed");
+    assert.equal(children.length, 1);
   });
 
   it("does not retry a stopped execution for already-observed edits but accepts a later change", async () => {
     const entry = await observe();
     const stopped = await changedExecution();
     write(source, "changed before stopping\n");
-    expect(await entry.observation.hasChanges()).toBeTrue();
+    assert.equal(await entry.observation.hasChanges(), true);
     await pause(200);
 
     stopped.stop();
     await stopped.completion;
     await pause();
 
-    expect(stopped.state).toBe("cancelled");
-    expect(children.length).toBe(1);
-    expect(manager.getJobs()).toEqual([stopped]);
+    assert.equal(stopped.state, "cancelled");
+    assert.equal(children.length, 1);
+    assert.deepEqual(manager.getJobs(), [stopped]);
     hint();
     await pause(200);
-    expect(children.length).toBe(1);
+    assert.equal(children.length, 1);
     write(source, "a new change after stopping\n");
     const next = await nextExecution(2);
     await finish(next);
     await pause();
-    expect(children.length).toBe(2);
-    expect(manager.getJobs()).toEqual([stopped, next]);
+    assert.equal(children.length, 2);
+    assert.deepEqual(manager.getJobs(), [stopped, next]);
   });
 
   it("accepts a new source save immediately after an execution is stopped", async () => {
@@ -416,8 +421,8 @@ describe("Settled task source observation", () => {
     const next = await nextExecution(2);
     await finish(next);
     await pause();
-    expect(stopped.state).toBe("cancelled");
-    expect(manager.getJobs()).toEqual([stopped, next]);
+    assert.equal(stopped.state, "cancelled");
+    assert.deepEqual(manager.getJobs(), [stopped, next]);
   });
 
   for (const mode of ["write", "content"]) {
@@ -436,16 +441,16 @@ describe("Settled task source observation", () => {
       hint();
       child.emit("close", null, "SIGTERM");
 
-      expect((await stopped.completion).state).toBe("cancelled");
+      assert.equal((await stopped.completion).state, "cancelled");
       const next = await nextExecution(2);
       await finish(next);
-      expect(manager.getJobs()).toEqual([stopped, next]);
-      expect(errors).not.toHaveBeenCalled();
+      assert.deepEqual(manager.getJobs(), [stopped, next]);
+      assert.equal(errors.mock.callCount(), 0);
     });
   }
 
   for (const savesAfterStop of [false, true]) {
-    it(`${savesAfterStop ? "accepts a new save" : "does not replay an old save"} when a stopped source watcher becomes ready`, async () => {
+    it(`${savesAfterStop ? "accepts a new save" : "does not replay an old save"} when a stopped source watcher becomes ready`, async (t) => {
       let arm, readFinished;
       readiness = new Promise((resolve) => {
         arm = resolve;
@@ -455,7 +460,7 @@ describe("Settled task source observation", () => {
       });
       const stat = fs.promises.stat.bind(fs.promises);
       let captured = false;
-      spyOn(fs.promises, "stat").and.callFake(async (...args) => {
+      t.mock.method(fs.promises, "stat", async (...args) => {
         const revision = await stat(...args);
         if (!captured && key(args[0]) === key(source)) {
           captured = true;
@@ -466,24 +471,24 @@ describe("Settled task source observation", () => {
       manager.setObserved({ providerId: provider.id, filePath: source }, true);
       const stopped = manager.run({ providerId: provider.id, filePath: source });
       await initialRead;
-      expect(stopped.state).toBe("preparing");
+      assert.equal(stopped.state, "preparing");
       write(source, "changed while watcher was arming\n");
       stopped.stop();
       if (savesAfterStop) fs.writeFileSync(source, "a new change after stopping during startup\n");
       arm();
       await stopped.completion;
-      expect(stopped.state).toBe("cancelled");
+      assert.equal(stopped.state, "cancelled");
       if (savesAfterStop) {
         const next = await nextExecution();
         await finish(next);
         await pause();
-        expect(manager.getJobs()).toEqual([stopped, next]);
+        assert.deepEqual(manager.getJobs(), [stopped, next]);
       } else {
         await pause();
-        expect(children.length).toBe(0);
-        expect(manager.getJobs()).toEqual([stopped]);
+        assert.ok(children.length === 0);
+        assert.deepEqual(manager.getJobs(), [stopped]);
       }
-      expect(errors).not.toHaveBeenCalled();
+      assert.equal(errors.mock.callCount(), 0);
     });
   }
 
@@ -493,54 +498,82 @@ describe("Settled task source observation", () => {
     manager.dispose();
     hint();
     await pause();
-    expect(children.length).toBe(0);
-    expect(handles.every((handle) => handle.disposed)).toBeTrue();
-    expect(errors).not.toHaveBeenCalled();
+    assert.ok(children.length === 0);
+    assert.equal(
+      handles.every((handle) => handle.disposed),
+      true,
+    );
+    assert.equal(errors.mock.callCount(), 0);
   });
 
   it("keeps diagnostic dependencies out of automatic source triggers", async () => {
     provider.getDiagnosticPaths = () => [dependency];
     await observe();
-    expect(handles.some((handle) => key(handle.path) === key(dependency))).toBeFalse();
+    assert.equal(
+      handles.some((handle) => key(handle.path) === key(dependency)),
+      false,
+    );
     write(dependency, "changed chapter\n");
     await pause();
-    expect(children.length).toBe(0);
+    assert.ok(children.length === 0);
   });
 
   it("reports automatic request failures without losing the pending source change", async () => {
     await observe();
-    manager.automaticAllowed.and.throwError("Source lookup failed");
+    manager.automaticAllowed.mock.mockImplementation(() => {
+      throw new Error("Source lookup failed");
+    });
     write(source, "a pending source revision\n");
     await pause();
-    expect(children.length).toBe(0);
-    expect(errors).toHaveBeenCalledWith("Unable to check observed task source.", {
-      detail: "Source lookup failed",
-    });
-    manager.automaticAllowed.and.returnValue(true);
+    assert.ok(children.length === 0);
+    assert.ok(
+      ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
+        errors.mock.calls,
+        [
+          "Unable to check observed task source.",
+          {
+            detail: "Source lookup failed",
+          },
+        ],
+      ),
+    );
+    manager.automaticAllowed.mock.mockImplementation(() => true);
     hint();
     const job = await nextExecution();
     await finish(job);
     await pause();
-    expect(children.length).toBe(1);
+    assert.equal(children.length, 1);
   });
 
   it("observes only the canonical source while tracking chapter and PDF diagnostic inputs", async () => {
     provider.getDiagnosticPaths = () => [dependency, pdf];
     await observe();
-    expect(handles.some((handle) => key(handle.path) === key(dependency))).toBeFalse();
-    expect(handles.some((handle) => key(handle.path) === key(pdf))).toBeFalse();
+    assert.equal(
+      handles.some((handle) => key(handle.path) === key(dependency)),
+      false,
+    );
+    assert.equal(
+      handles.some((handle) => key(handle.path) === key(pdf)),
+      false,
+    );
     write(dependency, "changed chapter\n");
     await pause(200);
-    expect(children.length).toBe(0);
+    assert.ok(children.length === 0);
     const job = await changedExecution();
-    expect(handles.some((handle) => key(handle.path) === key(dependency))).toBeTrue();
-    expect(handles.some((handle) => key(handle.path) === key(pdf))).toBeTrue();
+    assert.equal(
+      handles.some((handle) => key(handle.path) === key(dependency)),
+      true,
+    );
+    assert.equal(
+      handles.some((handle) => key(handle.path) === key(pdf)),
+      true,
+    );
     write(dependency, "chapter updated during compilation\n");
     write(pdf, "regenerated PDF input\n");
     await pause(200);
     await finish(job);
     await pause();
-    expect(children.length).toBe(1);
-    expect(manager.getJobs()).toEqual([job]);
+    assert.equal(children.length, 1);
+    assert.deepEqual(manager.getJobs(), [job]);
   });
 });

@@ -1,3 +1,5 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 /* global conditionPromise */
 const fs = require("node:fs");
 const os = require("node:os");
@@ -8,8 +10,7 @@ describe("Tasks target catalog and task identity", () => {
   let main, directory, roots, previousPaths, subscriptions;
 
   beforeEach(async () => {
-    jasmine.useRealClock();
-    jasmine.attachToDOM(lumine.workspace.getElement());
+    globalThis.attachToDOM(lumine.workspace.getElement());
     if (lumine.packages.isPackageActive("tasks")) await lumine.packages.deactivatePackage("tasks");
     directory = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "tasks-catalog-")));
     roots = [path.join(directory, "first"), path.join(directory, "second")];
@@ -75,17 +76,23 @@ describe("Tasks target catalog and task identity", () => {
     const extra = path.join(roots[0], "tasks.json");
     fs.writeFileSync(extra, JSON.stringify({ tasks: [command("Check", "additional")] }));
     await main.refreshTargets();
-    expect(main.targets.length).toBe(1);
+    assert.equal(main.targets.length, 1);
     const originalId = main.targets[0].id;
     lumine.config.set("tasks.additionalConfigFiles", ["tasks.json"]);
     await conditionPromise(() => main.targets.length === 2, "additional task files to be merged");
-    expect(new Set(main.targets.map((target) => target.id)).size).toBe(2);
-    expect(main.targets.some((target) => target.id === originalId)).toBeTrue();
-    expect(main.targets.some((target) => target.configPath === extra)).toBeTrue();
-    expect(main.manager.getJobs()).toEqual([]);
+    assert.equal(new Set(main.targets.map((target) => target.id)).size, 2);
+    assert.equal(
+      main.targets.some((target) => target.id === originalId),
+      true,
+    );
+    assert.equal(
+      main.targets.some((target) => target.configPath === extra),
+      true,
+    );
+    assert.deepEqual(main.manager.getJobs(), []);
     lumine.config.set("tasks.additionalConfigFiles", []);
     await conditionPromise(() => main.targets.length === 1, "default task files to remain");
-    expect(main.targets[0].id).toBe(originalId);
+    assert.equal(main.targets[0].id, originalId);
   });
 
   async function focusSource(root, name = "current.txt") {
@@ -112,7 +119,7 @@ describe("Tasks target catalog and task identity", () => {
   }
 
   for (const binding of ["verified view", "shared artifact index"]) {
-    it(`uses the ${binding} for an artifact alias with its source editor closed`, async () => {
+    it(`uses the ${binding} for an artifact alias with its source editor closed`, async (t) => {
       const source = path.join(roots[1], "manual.txt");
       const other = path.join(roots[1], "unrelated.txt");
       fs.writeFileSync(source, "This is the actual source.\n");
@@ -123,11 +130,18 @@ describe("Tasks target catalog and task identity", () => {
       fs.symlinkSync(roots[1], alias, process.platform === "win32" ? "junction" : "dir");
       const artifactPath = path.join(alias, "rendered.pdf");
       const verified = { providerId: "document", filePath: source };
-      spyOn(lumine.workspace, "getActiveTextEditor").and.returnValue(null);
-      spyOn(lumine.workspace.getCenter(), "getActivePaneItem").and.returnValue({
-        getPath: () => artifactPath,
-        getResolvedBuildTarget: () => (binding === "verified view" ? verified : null),
-      });
+      t.mock.method(lumine.workspace, "getActiveTextEditor", () => null);
+      t.mock.method(
+        lumine.workspace.getCenter(),
+        "getActivePaneItem",
+        (
+          (value) => () =>
+            value
+        )({
+          getPath: () => artifactPath,
+          getResolvedBuildTarget: () => (binding === "verified view" ? verified : null),
+        }),
+      );
       registerDocumentProvider({ resolve: () => other });
       if (binding === "shared artifact index") main.manager.associateArtifact(verified, pdf);
       configure(roots[1], [
@@ -146,16 +160,16 @@ describe("Tasks target catalog and task identity", () => {
       ]);
       await main.refreshTargets();
       const documentTarget = main.targets.find((target) => target.providerId === "document");
-      expect(documentTarget?.filePath).toBe(source);
-      expect(documentTarget?.canonicalPath).toBe(source);
+      assert.equal(documentTarget?.filePath, source);
+      assert.equal(documentTarget?.canonicalPath, source);
       const documentJob = await main.runTarget(documentTarget);
       await documentJob.completion;
-      expect(documentJob.stdout).toBe("manual.txt");
+      assert.equal(documentJob.stdout, "manual.txt");
 
       const configured = main.targets.find((target) => target.name === "Print active file");
       const configuredJob = await main.runTarget(configured);
       await configuredJob.completion;
-      expect(JSON.parse(configuredJob.stdout)).toEqual([
+      assert.deepEqual(JSON.parse(configuredJob.stdout), [
         source,
         roots[1],
         "manual.txt",
@@ -176,22 +190,24 @@ describe("Tasks target catalog and task identity", () => {
     for (const configRoot of [roots[0], nested, roots[1]]) configure(configRoot, [task]);
     await main.refreshTargets();
     const targets = main.manager.getTargets();
-    expect(targets.length).toBe(3);
-    expect(new Set(targets.map((target) => target.id)).size).toBe(3);
-    expect(targets.map((target) => canonical(target.cwd)).sort()).toEqual(
+    assert.equal(targets.length, 3);
+    assert.equal(new Set(targets.map((target) => target.id)).size, 3);
+    assert.deepEqual(
+      targets.map((target) => canonical(target.cwd)).sort(),
       [roots[0], nested, roots[1]].map(canonical).sort(),
     );
-    expect(main.manager.getJobs().length).toBe(0);
+    assert.ok(main.manager.getJobs().length === 0);
     for (const target of targets) {
-      expect(target.id).toBe(main.manager.key(target.providerId, target.filePath));
-      expect(canonical(target.projectPath)).toBe(
+      assert.equal(target.id, main.manager.key(target.providerId, target.filePath));
+      assert.equal(
+        canonical(target.projectPath),
         canonical(target.cwd).startsWith(canonical(roots[1]))
           ? canonical(roots[1])
           : canonical(roots[0]),
       );
       const job = await main.runTarget(target);
       await job.completion;
-      expect(canonical(job.stdout)).toBe(canonical(target.cwd));
+      assert.equal(canonical(job.stdout), canonical(target.cwd));
     }
   });
 
@@ -202,13 +218,14 @@ describe("Tasks target catalog and task identity", () => {
     const selected = main.manager.getTargets().find((target) => target.name === "Selected");
     configure(roots[0], [command("Selected", "new"), first]);
     await main.refreshTargets();
-    expect(main.manager.getTargets().find((target) => target.name === "Selected").id).toBe(
+    assert.equal(
+      main.manager.getTargets().find((target) => target.name === "Selected").id,
       selected.id,
     );
     const job = await main.runTarget(selected);
     await job.completion;
-    expect(job.stdout).toBe("new");
-    expect(job.targetId).toBe(selected.id);
+    assert.equal(job.stdout, "new");
+    assert.equal(job.targetId, selected.id);
   });
 
   it("keeps the first expanded command when a job listener submits a duplicate", async () => {
@@ -237,9 +254,9 @@ describe("Tasks target catalog and task identity", () => {
       }),
     );
     const first = await main.runTarget(target, { editor });
-    expect(await duplicate).toBe(first);
+    assert.equal(await duplicate, first);
     await first.completion;
-    expect(first.stdout).toBe("Current");
+    assert.equal(first.stdout, "Current");
   });
 
   it("forwards each task's observation mode through its retained project provider", async () => {
@@ -253,15 +270,15 @@ describe("Tasks target catalog and task identity", () => {
     main.ensureProjectProvider(selected);
     main.ensureProjectProvider(fallback);
     const provider = main.manager.providers.get(selected.providerId).provider;
-    expect(provider.observationMode).toBe("content");
-    expect(main.manager.providers.get(fallback.providerId).provider.observationMode).toBe("write");
+    assert.equal(provider.observationMode, "content");
+    assert.equal(main.manager.providers.get(fallback.providerId).provider.observationMode, "write");
 
     configure(roots[0], [command("Observe", "new", { observationMode: "write" })]);
     await main.refreshTargets();
     main.ensureProjectProvider(main.targets[0]);
-    expect(main.manager.providers.get(selected.providerId).provider).toBe(provider);
-    expect(provider.observationMode).toBe("write");
-    expect(main.manager.getJobs()).toEqual([]);
+    assert.equal(main.manager.providers.get(selected.providerId).provider, provider);
+    assert.equal(provider.observationMode, "write");
+    assert.deepEqual(main.manager.getJobs(), []);
   });
 
   it("distinguishes duplicate names and preserves their IDs after unrelated insertions", async () => {
@@ -270,15 +287,18 @@ describe("Tasks target catalog and task identity", () => {
     configure(roots[0], [first, second]);
     await main.refreshTargets();
     const original = main.manager.getTargets().filter((target) => target.name === "Check");
-    expect(original.length).toBe(2);
-    expect(original[0].id).not.toBe(original[1].id);
+    assert.equal(original.length, 2);
+    assert.notEqual(original[0].id, original[1].id);
     configure(roots[0], [command("Unrelated", "extra"), first, second]);
     await main.refreshTargets();
     const refreshed = main.manager.getTargets().filter((target) => target.name === "Check");
-    expect(refreshed.map((target) => target.id)).toEqual(original.map((target) => target.id));
+    assert.deepEqual(
+      refreshed.map((target) => target.id),
+      original.map((target) => target.id),
+    );
     const job = await main.runTarget(refreshed[1]);
     await job.completion;
-    expect(job.stdout).toBe("two");
+    assert.equal(job.stdout, "two");
   });
 
   it("preserves configured definitions while source context and providers change", async () => {
@@ -287,8 +307,14 @@ describe("Tasks target catalog and task identity", () => {
     const configured = main.manager.getTargets()[0];
     registerDocumentProvider();
     await focusSource(roots[1]);
-    expect(main.manager.getTargets().some((target) => target.providerId === "document")).toBe(true);
-    expect(main.manager.getTargets().some((target) => target.id === configured.id)).toBe(true);
+    assert.equal(
+      main.manager.getTargets().some((target) => target.providerId === "document"),
+      true,
+    );
+    assert.equal(
+      main.manager.getTargets().some((target) => target.id === configured.id),
+      true,
+    );
     subscriptions.add(
       main.manager.registerProvider({
         id: "unrelated",
@@ -298,11 +324,14 @@ describe("Tasks target catalog and task identity", () => {
       }),
     );
     await main.refreshTargets();
-    expect(main.manager.getTargets().some((target) => target.id === configured.id)).toBe(true);
-    expect(main.manager.getJobs().length).toBe(0);
+    assert.equal(
+      main.manager.getTargets().some((target) => target.id === configured.id),
+      true,
+    );
+    assert.ok(main.manager.getJobs().length === 0);
     const job = await main.runTarget(configured);
     await job.completion;
-    expect(job.stdout).toBe("configured");
+    assert.equal(job.stdout, "configured");
   });
 
   it("updates document choices while retaining the previous source's execution history", async () => {
@@ -313,15 +342,24 @@ describe("Tasks target catalog and task identity", () => {
     await job.completion;
     const next = await focusSource(roots[1], "next.txt");
     const current = main.manager.getTargets().find((target) => target.providerId === "document");
-    expect(current.filePath).toBe(next.getPath());
-    expect(current.id).not.toBe(first.id);
-    expect(main.manager.getTargets().some((target) => target.id === first.id)).toBeFalse();
-    expect(main.manager.getJobs().find((entry) => entry.targetId === first.id)).toBe(job);
+    assert.equal(current.filePath, next.getPath());
+    assert.notEqual(current.id, first.id);
+    assert.equal(
+      main.manager.getTargets().some((target) => target.id === first.id),
+      false,
+    );
+    assert.equal(
+      main.manager.getJobs().find((entry) => entry.targetId === first.id),
+      job,
+    );
     const choices = main.manager.getTargets().map((target) => target.id);
     main.ensurePanel().selectJob(job);
-    expect(main.manager.getTargets().map((target) => target.id)).toEqual(choices);
-    expect(main.manager.getJobs().length).toBe(1);
-    expect(await main.runTarget(first)).toBeNull();
+    assert.deepEqual(
+      main.manager.getTargets().map((target) => target.id),
+      choices,
+    );
+    assert.equal(main.manager.getJobs().length, 1);
+    assert.equal(await main.runTarget(first), null);
   });
 
   it("uses the provider's canonical root for included-source target identity", async () => {
@@ -333,55 +371,58 @@ describe("Tasks target catalog and task identity", () => {
     await job.completion;
     await focusSource(roots[0], "included.txt");
     const current = main.manager.getTargets().find((target) => target.providerId === "document");
-    expect(current.canonicalPath).toBe(root);
-    expect(current.id).toBe(original.id);
-    expect(main.manager.getJobs({ providerId: "document" })).toEqual([job]);
+    assert.equal(current.canonicalPath, root);
+    assert.equal(current.id, original.id);
+    assert.deepEqual(main.manager.getJobs({ providerId: "document" }), [job]);
   });
 
-  it("keeps the center document's target available while the Tasks panel has focus", async () => {
+  it("keeps the center document's target available while the Tasks panel has focus", async (t) => {
     registerDocumentProvider();
     await main.refreshTargets();
     const target = main.manager
       .getTargets()
       .find((candidate) => candidate.providerId === "document");
-    const crawl = spyOn(lumine.project, "crawl").and.callThrough();
+    const crawl = t.mock.method(lumine.project, "crawl");
     const panel = main.ensurePanel();
     await panel.show();
     panel.focus();
-    expect(panel.element.contains(document.activeElement)).toBe(true);
+    assert.equal(panel.element.contains(document.activeElement), true);
     await main.refreshTargets({ reloadConfig: false });
-    expect(main.manager.getTargets().some((candidate) => candidate.id === target.id)).toBe(true);
-    expect(crawl).not.toHaveBeenCalled();
+    assert.equal(
+      main.manager.getTargets().some((candidate) => candidate.id === target.id),
+      true,
+    );
+    assert.equal(crawl.mock.callCount(), 0);
     const job = await main.runTarget(target);
     await job.completion;
-    expect(job.filePath).toBe(path.join(roots[0], "current.txt"));
-    expect(job.stdout).toBe("current.txt");
+    assert.equal(job.filePath, path.join(roots[0], "current.txt"));
+    assert.equal(job.stdout, "current.txt");
   });
 
-  it("opens the task picker without execution and runs only the explicitly chosen task", async () => {
+  it("opens the task picker without execution and runs only the explicitly chosen task", async (t) => {
     configure(roots[0], [command("First", "one"), command("Second", "two")]);
     await main.refreshTargets();
-    const run = spyOn(main, "runTarget").and.callThrough();
+    const run = t.mock.method(main, "runTarget");
     await main.selectTask();
     const picker = main.selectListHost.getModel();
-    expect(main.selectListHost.isVisible()).toBe(true);
-    expect(picker.getItems().length).toBe(2);
-    expect(main.manager.getJobs().length).toBe(0);
-    expect(run).not.toHaveBeenCalled();
+    assert.equal(main.selectListHost.isVisible(), true);
+    assert.equal(picker.getItems().length, 2);
+    assert.ok(main.manager.getJobs().length === 0);
+    assert.equal(run.mock.callCount(), 0);
     const index = picker.getItems().findIndex((target) => target.name === "Second");
     const chosen = picker.getItems()[index];
     await picker.selectIndex(index);
     await picker.runAction("tasks:choose-task");
-    expect(run).toHaveBeenCalledTimes(1);
-    const requested = run.calls.mostRecent().args[0];
-    expect(typeof requested === "string" ? requested : requested.id).toBe(chosen.id);
+    assert.equal(run.mock.callCount(), 1);
+    const requested = run.mock.calls.at(-1).arguments[0];
+    assert.equal(typeof requested === "string" ? requested : requested.id, chosen.id);
     const job = main.manager.getJobs()[0];
     await job.completion;
-    expect(job.stdout).toBe("two");
-    expect(main.selectListHost.isVisible()).toBe(false);
+    assert.equal(job.stdout, "two");
+    assert.equal(main.selectListHost.isVisible(), false);
     await main.selectTask();
-    expect(main.manager.getJobs().length).toBe(1);
-    expect(run).toHaveBeenCalledTimes(1);
+    assert.equal(main.manager.getJobs().length, 1);
+    assert.equal(run.mock.callCount(), 1);
   });
 
   it("reads fresh task definitions whenever the picker is opened again", async () => {
@@ -389,38 +430,49 @@ describe("Tasks target catalog and task identity", () => {
     await main.selectTask();
     const host = main.selectListHost;
     const picker = host.getModel();
-    expect(picker.getItems().map((item) => item.name)).toEqual(["Original"]);
+    assert.deepEqual(
+      picker.getItems().map((item) => item.name),
+      ["Original"],
+    );
     await host.hide();
     configure(roots[0], [command("Updated", "new")]);
     await main.selectTask();
-    expect(main.selectListHost).toBe(host);
-    expect(picker.getItems().map((item) => item.name)).toEqual(["Updated"]);
-    expect(main.manager.getJobs()).toEqual([]);
+    assert.equal(main.selectListHost, host);
+    assert.deepEqual(
+      picker.getItems().map((item) => item.name),
+      ["Updated"],
+    );
+    assert.deepEqual(main.manager.getJobs(), []);
   });
 
   it("offers a local refresh action even when the task list is empty", async () => {
     await main.selectTask();
     const picker = main.selectListHost.getModel();
-    expect(picker.getItems()).toEqual([]);
+    assert.deepEqual(picker.getItems(), []);
     const refresh = picker
       .getAvailableActions()
       .find((action) => action.command === "tasks:refresh-tasks");
-    expect(refresh.context).toBe("dialog");
-    expect(refresh.keystrokes).toEqual(["f5"]);
-    expect(
+    assert.equal(refresh.context, "dialog");
+    assert.deepEqual(refresh.keystrokes, ["f5"]);
+    assert.equal(
       lumine.commands.canDispatch(lumine.workspace.getElement(), "tasks:refresh-tasks"),
-    ).toBeFalse();
-    expect(
+      false,
+    );
+    assert.equal(
       lumine.commands.canDispatch(lumine.workspace.getElement(), "tasks:refresh-targets"),
-    ).toBeFalse();
+      false,
+    );
     configure(roots[0], [command("Discovered", "new")]);
     await picker.runAction("tasks:refresh-tasks");
-    expect(picker.getItems().map((item) => item.name)).toEqual(["Discovered"]);
-    expect(main.selectListHost.isVisible()).toBeTrue();
-    expect(main.manager.getJobs()).toEqual([]);
+    assert.deepEqual(
+      picker.getItems().map((item) => item.name),
+      ["Discovered"],
+    );
+    assert.equal(main.selectListHost.isVisible(), true);
+    assert.deepEqual(main.manager.getJobs(), []);
   });
 
-  it("reloads with F5 inside the picker while preserving the query and execution history", async () => {
+  it("reloads with F5 inside the picker while preserving the query and execution history", async (t) => {
     configure(roots[0], [command("Tasks One", "one")]);
     await main.refreshTargets();
     const job = await main.runTarget(main.targets[0]);
@@ -429,24 +481,31 @@ describe("Tasks target catalog and task identity", () => {
     const picker = main.selectListHost.getModel();
     await picker.setQuery("Tasks");
     const input = picker.getQueryEditor().getElement();
-    const reload = spyOn(picker, "reload").and.callThrough();
+    const reload = t.mock.method(picker, "reload");
     configure(roots[0], [command("Tasks One", "one"), command("Tasks Two", "two")]);
     lumine.keymaps.handleKeyboardEvent(
       lumine.keymaps.constructor.buildKeydownEvent("f5", { target: input }),
     );
-    await conditionPromise(() => reload.calls.count() === 1, "the task picker refresh key binding");
-    await reload.calls.mostRecent().returnValue;
-    expect(picker.getQuery()).toBe("Tasks");
-    expect(picker.getItems().map((item) => item.name)).toEqual(["Tasks One", "Tasks Two"]);
-    expect(main.selectListHost.isVisible()).toBeTrue();
-    expect(main.manager.getJobs()).toEqual([job]);
-    expect(job.log.getText()).toContain("one");
-    expect(
+    await conditionPromise(
+      () => reload.mock.callCount() === 1,
+      "the task picker refresh key binding",
+    );
+    await reload.mock.calls.at(-1).result;
+    assert.equal(picker.getQuery(), "Tasks");
+    assert.deepEqual(
+      picker.getItems().map((item) => item.name),
+      ["Tasks One", "Tasks Two"],
+    );
+    assert.equal(main.selectListHost.isVisible(), true);
+    assert.deepEqual(main.manager.getJobs(), [job]);
+    assert.ok(job.log.getText().includes("one"));
+    assert.deepEqual(
       lumine.keymaps.findKeyBindings({
         target: lumine.workspace.getElement(),
         command: "tasks:refresh-tasks",
       }),
-    ).toEqual([]);
+      [],
+    );
   });
 
   it("retires removed config commands while preserving completed tasks and logs", async () => {
@@ -457,22 +516,27 @@ describe("Tasks target catalog and task identity", () => {
     const target = main.manager.getTargets()[0];
     const job = await main.runTarget(target);
     await job.completion;
-    expect(lumine.commands.canDispatch(lumine.workspace.getElement(), "tasks:catalog-task")).toBe(
+    assert.equal(
+      lumine.commands.canDispatch(lumine.workspace.getElement(), "tasks:catalog-task"),
       true,
     );
     fs.unlinkSync(configPath);
     await main.refreshTargets();
-    expect(main.manager.getTargets().some((candidate) => candidate.id === target.id)).toBe(false);
-    expect(lumine.commands.canDispatch(lumine.workspace.getElement(), "tasks:catalog-task")).toBe(
+    assert.equal(
+      main.manager.getTargets().some((candidate) => candidate.id === target.id),
+      false,
+    );
+    assert.equal(
+      lumine.commands.canDispatch(lumine.workspace.getElement(), "tasks:catalog-task"),
       false,
     );
     const historical = main.manager.getJobs().find((entry) => entry.targetId === target.id);
-    expect(historical).toBe(job);
-    expect(historical.state).toBe("passed");
-    expect(job.log.getText()).toContain("retained");
+    assert.equal(historical, job);
+    assert.equal(historical.state, "passed");
+    assert.ok(job.log.getText().includes("retained"));
     const count = main.manager.getJobs().length;
-    expect(await main.runTarget(target)).toBeNull();
-    expect(main.manager.getJobs().length).toBe(count);
+    assert.equal(await main.runTarget(target), null);
+    assert.equal(main.manager.getJobs().length, count);
   });
 
   it("lets a running removed config task finish under its original provider", async () => {
@@ -493,9 +557,12 @@ describe("Tasks target catalog and task identity", () => {
     );
     fs.unlinkSync(configPath);
     await main.refreshTargets();
-    expect(main.isActive(job)).toBe(true);
-    expect(main.manager.getTargets().some((candidate) => candidate.id === target.id)).toBeFalse();
-    expect(main.manager.providers.has(target.providerId)).toBe(true);
+    assert.equal(main.isActive(job), true);
+    assert.equal(
+      main.manager.getTargets().some((candidate) => candidate.id === target.id),
+      false,
+    );
+    assert.equal(main.manager.providers.has(target.providerId), true);
     job.stop();
     await job.completion;
     await conditionPromise(
@@ -503,8 +570,11 @@ describe("Tasks target catalog and task identity", () => {
       "removed provider retired",
       10000,
     );
-    expect(main.manager.getJobs().find((entry) => entry.targetId === target.id)).toBe(job);
-    expect(job.state).toBe("cancelled");
+    assert.equal(
+      main.manager.getJobs().find((entry) => entry.targetId === target.id),
+      job,
+    );
+    assert.equal(job.state, "cancelled");
   });
 
   it("keeps a running plan snapshot while the same target definition changes", async () => {
@@ -525,14 +595,14 @@ describe("Tasks target catalog and task identity", () => {
     );
     configure(roots[0], [command("Snapshot", "new")]);
     await main.refreshTargets();
-    expect(main.manager.getTargets()[0].id).toBe(target.id);
+    assert.equal(main.manager.getTargets()[0].id, target.id);
     await first.completion;
-    expect(first.stdout).toBe("started\nold");
+    assert.equal(first.stdout, "started\nold");
     const second = await main.runTarget(target);
     await second.completion;
-    expect(second.stdout).toBe("new");
-    expect(second.targetId).toBe(first.targetId);
+    assert.equal(second.stdout, "new");
+    assert.equal(second.targetId, first.targetId);
     const history = main.manager.getLogs().filter((job) => job.targetId === target.id);
-    expect(history).toEqual([second, first]);
+    assert.deepEqual(history, [second, first]);
   });
 });

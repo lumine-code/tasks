@@ -1,3 +1,5 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { Emitter } = require("lumine");
@@ -6,15 +8,14 @@ const { ipcRenderer } = require("electron");
 describe("Tasks scrollbar navigation", () => {
   let panel, events, jobs, outputs, manager, controllers, stylesheet, actions, bindings;
 
-  beforeEach(async () => {
-    jasmine.useRealClock();
+  beforeEach(async (t) => {
     lumine.config.set("tasks.scrollToEnd", false);
     bindings = lumine.keymaps.add(
       "tasks-scrollbar-keyboard-spec",
-      lumine.keymaps.readKeymap(path.join(__dirname, "../keymaps/main.json")),
+      lumine.keymaps.readKeymap(path.join(__dirname, "../../keymaps/main.json")),
     );
-    const TasksPanel = require("../lib/tasks-panel");
-    const TaskOutput = require("../lib/task-output");
+    const TasksPanel = require("../../lib/tasks-panel");
+    const TaskOutput = require("../../lib/task-output");
     events = new Emitter();
     const definition = {
       id: "scrollbar-task",
@@ -37,7 +38,7 @@ describe("Tasks scrollbar navigation", () => {
         elapsedTime: 100,
         state: "passed",
         log,
-        stop: jasmine.createSpy("stop"),
+        stop: t.mock.fn(),
       };
     });
     outputs = jobs.map((job) => job.log);
@@ -49,17 +50,17 @@ describe("Tasks scrollbar navigation", () => {
       onDidChangeJob: (callback) => events.on("change", callback),
       onDidFinishJob: (callback) => events.on("finish", callback),
       onDidChangeProviders: (callback) => events.on("providers", callback),
-      removeLog: jasmine.createSpy("removeLog"),
+      removeLog: t.mock.fn(),
     };
-    actions = { runTarget: jasmine.createSpy("runTarget") };
+    actions = { runTarget: t.mock.fn() };
     panel = new TasksPanel(manager, actions);
     stylesheet = document.createElement("style");
-    stylesheet.textContent = fs.readFileSync(path.join(__dirname, "../styles/main.css"), "utf8");
+    stylesheet.textContent = fs.readFileSync(path.join(__dirname, "../../styles/main.css"), "utf8");
     document.head.append(stylesheet);
     const fixture = document.createElement("div");
     fixture.style.cssText = "width:1100px;height:320px;position:relative";
     fixture.append(panel.element);
-    jasmine.attachToDOM(fixture);
+    globalThis.attachToDOM(fixture);
     controllers = [panel.list, panel.output].map((element) =>
       lumine.scrollbars.attach(element, {
         kind: "panel",
@@ -95,7 +96,7 @@ describe("Tasks scrollbar navigation", () => {
     await window.waitForFrames(() => controller.activity?.active, {
       description: "handled navigation to reveal the newly visible scrollport",
     });
-    expect(controller.layer.classList.contains("is-revealed")).toBeTrue();
+    assert.equal(controller.layer.classList.contains("is-revealed"), true);
   }
 
   async function focusForKeyboard(element) {
@@ -104,7 +105,7 @@ describe("Tasks scrollbar navigation", () => {
       description: "trusted Tasks keyboard input to belong to the spec window",
     });
     element.focus({ preventScroll: true });
-    expect(document.activeElement).toBe(element);
+    assert.equal(document.activeElement, element);
   }
 
   async function key(keyCode, modifiers = [], character = false) {
@@ -121,33 +122,42 @@ describe("Tasks scrollbar navigation", () => {
     await focusForKeyboard(panel.output);
   }
 
-  it("handles physical history arrows and Enter, including the unchanged first-row boundary", async () => {
+  it("handles physical history arrows and Enter, including the unchanged first-row boundary", async (t) => {
     const rows = [...panel.list.children];
     await focusForKeyboard(panel.list);
-    const reveal = spyOn(lumine.scrollbars, "reveal").and.callThrough();
+    const reveal = t.mock.method(lumine.scrollbars, "reveal");
     const top = panel.list.scrollTop;
 
     await key("Down");
-    expect(document.activeElement).toBe(rows[0]);
-    expect(panel.list.scrollTop).toBe(top);
-    expect(reveal).toHaveBeenCalledOnceWith(panel.list);
+    assert.equal(document.activeElement, rows[0]);
+    assert.equal(panel.list.scrollTop, top);
+    assert.deepEqual(
+      reveal.mock.calls.map((call) => call.arguments),
+      [[panel.list]],
+    );
     await expectActivity(controllers[0]);
 
     controllers[0].activity.clear();
-    reveal.calls.reset();
+    reveal.mock.resetCalls();
     await key("Up");
-    expect(document.activeElement).toBe(rows[0]);
-    expect(panel.list.scrollTop).toBe(top);
-    expect(reveal).toHaveBeenCalledOnceWith(panel.list);
+    assert.equal(document.activeElement, rows[0]);
+    assert.equal(panel.list.scrollTop, top);
+    assert.deepEqual(
+      reveal.mock.calls.map((call) => call.arguments),
+      [[panel.list]],
+    );
     await expectActivity(controllers[0]);
 
     await key("Down");
-    expect(document.activeElement).toBe(rows[1]);
-    reveal.calls.reset();
+    assert.equal(document.activeElement, rows[1]);
+    reveal.mock.resetCalls();
     await key("Enter");
-    expect(panel.mode).toBe("details");
-    expect(panel.selectedJob.id).toBe(rows[1].dataset.jobId);
-    expect(reveal).toHaveBeenCalledOnceWith(panel.output);
+    assert.equal(panel.mode, "details");
+    assert.equal(panel.selectedJob.id, rows[1].dataset.jobId);
+    assert.deepEqual(
+      reveal.mock.calls.map((call) => call.arguments),
+      [[panel.output]],
+    );
     await expectActivity(controllers[1]);
   });
 
@@ -171,59 +181,71 @@ describe("Tasks scrollbar navigation", () => {
         ]),
   ];
   for (const [keyCode, modifiers, direction, unit] of logKeys) {
-    it(`scrolls the log and reveals its unchanged boundary for ${[...modifiers, keyCode === " " ? "Space" : keyCode].join("+")}`, async () => {
+    it(`scrolls the log and reveals its unchanged boundary for ${[...modifiers, keyCode === " " ? "Space" : keyCode].join("+")}`, async (t) => {
       await showOutput();
       const maximum = panel.output.scrollHeight - panel.output.clientHeight;
       panel.output.scrollTop = Math.floor(maximum / 2);
       const start = panel.output.scrollTop;
       controllers[1].activity.clear();
-      const reveal = spyOn(lumine.scrollbars, "reveal").and.callThrough();
+      const reveal = t.mock.method(lumine.scrollbars, "reveal");
 
       await key(keyCode, modifiers);
 
       const moved = panel.output.scrollTop;
-      if (direction < 0) expect(moved).toBeLessThan(start);
-      else expect(moved).toBeGreaterThan(start);
-      if (unit === "edge") expect(moved).toBe(direction < 0 ? 0 : maximum);
-      expect(reveal).toHaveBeenCalledOnceWith(panel.output);
+      if (direction < 0) assert.ok(moved < start);
+      else assert.ok(moved > start);
+      if (unit === "edge") assert.equal(moved, direction < 0 ? 0 : maximum);
+      assert.deepEqual(
+        reveal.mock.calls.map((call) => call.arguments),
+        [[panel.output]],
+      );
       await expectActivity(controllers[1]);
 
       const boundary = direction < 0 ? 0 : maximum;
       panel.output.scrollTop = boundary;
       controllers[1].activity.clear();
-      reveal.calls.reset();
+      reveal.mock.resetCalls();
       await key(keyCode, modifiers);
 
-      expect(panel.output.scrollTop).toBe(boundary);
-      expect(reveal).toHaveBeenCalledOnceWith(panel.output);
+      assert.equal(panel.output.scrollTop, boundary);
+      assert.deepEqual(
+        reveal.mock.calls.map((call) => call.arguments),
+        [[panel.output]],
+      );
       await expectActivity(controllers[1]);
     });
   }
 
-  it("keeps physical header activation and source-link Enter separate from history selection", async () => {
+  it("keeps physical header activation and source-link Enter separate from history selection", async (t) => {
     const header = panel.headers.get("target").button;
     const previousDirection = panel.sortDirection;
-    const reveal = spyOn(lumine.scrollbars, "reveal").and.callThrough();
+    const reveal = t.mock.method(lumine.scrollbars, "reveal");
     await focusForKeyboard(header);
 
     await key("Down");
-    expect(document.activeElement).toBe(header);
+    assert.equal(document.activeElement, header);
     await key("Enter", [], true);
-    expect(panel.sortDirection).not.toBe(previousDirection);
-    expect(panel.mode).toBe("list");
-    expect(reveal).not.toHaveBeenCalled();
+    assert.notEqual(panel.sortDirection, previousDirection);
+    assert.equal(panel.mode, "list");
+    assert.equal(reveal.mock.callCount(), 0);
 
     const selected = jobs.find((job) => job.id === row().dataset.jobId);
     const sourceLink = panel.rows.get(selected.id).sourceLink;
-    const open = spyOn(lumine.workspace, "open").and.resolveTo();
+    const open = t.mock.method(lumine.workspace, "open", async () => {});
     await focusForKeyboard(sourceLink);
     await key("Enter");
-    expect(open).toHaveBeenCalledOnceWith(selected.filePath, { searchAllPanes: true });
-    expect(panel.mode).toBe("list");
-    expect(reveal).toHaveBeenCalledOnceWith(panel.list);
+    assert.deepEqual(
+      open.mock.calls.map((call) => call.arguments),
+      [[selected.filePath, { searchAllPanes: true }]],
+    );
+    assert.equal(panel.mode, "list");
+    assert.deepEqual(
+      reveal.mock.calls.map((call) => call.arguments),
+      [[panel.list]],
+    );
   });
 
-  it("leaves log text selection, native copy and details inputs outside navigation activity", async () => {
+  it("leaves log text selection, native copy and details inputs outside navigation activity", async (t) => {
     await showOutput();
     const text = panel.output.firstChild.firstChild;
     const range = document.createRange();
@@ -231,14 +253,14 @@ describe("Tasks scrollbar navigation", () => {
     range.setEnd(text, Math.min(6, text.length));
     document.getSelection().addRange(range);
     const selected = document.getSelection().toString();
-    expect(selected.length).toBeGreaterThan(0);
-    const reveal = spyOn(lumine.scrollbars, "reveal").and.callThrough();
+    assert.ok(selected.length > 0);
+    const reveal = t.mock.method(lumine.scrollbars, "reveal");
 
     await key("C", [process.platform === "darwin" ? "meta" : "control"]);
-    expect(lumine.clipboard.read()).toBe(selected);
-    expect(document.getSelection().toString()).toBe(selected);
+    assert.equal(lumine.clipboard.read(), selected);
+    assert.equal(document.getSelection().toString(), selected);
     await key("Down", ["shift"]);
-    expect(reveal).not.toHaveBeenCalled();
+    assert.equal(reveal.mock.callCount(), 0);
 
     const input = document.createElement("input");
     input.value = "native text";
@@ -246,16 +268,16 @@ describe("Tasks scrollbar navigation", () => {
     await focusForKeyboard(input);
     input.setSelectionRange(0, 0);
     await key("End");
-    expect(input.selectionStart).toBe(input.value.length);
-    expect(reveal).not.toHaveBeenCalled();
+    assert.equal(input.selectionStart, input.value.length);
+    assert.equal(reveal.mock.callCount(), 0);
   });
 
-  it("keeps streamed follow-output scrolling quiet without renewing an earlier navigation pulse", async () => {
+  it("keeps streamed follow-output scrolling quiet without renewing an earlier navigation pulse", async (t) => {
     await showOutput();
     lumine.config.set("tasks.scrollToEnd", true);
     const controller = controllers[1];
     controller.activity.clear();
-    const reveal = spyOn(lumine.scrollbars, "reveal").and.callThrough();
+    const reveal = t.mock.method(lumine.scrollbars, "reveal");
 
     panel.model.append("\nNew streamed output\n");
     await window.waitForFrames(
@@ -263,63 +285,75 @@ describe("Tasks scrollbar navigation", () => {
       { description: "follow-output to reveal the actual appended log tail" },
     );
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    expect(panel.output.scrollTop).toBeGreaterThan(0);
-    expect(reveal).not.toHaveBeenCalled();
-    expect(controller.activity.active).toBeFalse();
+    assert.ok(panel.output.scrollTop > 0);
+    assert.equal(reveal.mock.callCount(), 0);
+    assert.equal(controller.activity.active, false);
 
     await key("End");
     const deadline = controller.activity.deadline;
     panel.model.append("Another streamed output\n");
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    expect(reveal).toHaveBeenCalledOnceWith(panel.output);
-    expect(controller.activity.deadline).toBe(deadline);
+    assert.deepEqual(
+      reveal.mock.calls.map((call) => call.arguments),
+      [[panel.output]],
+    );
+    assert.equal(controller.activity.deadline, deadline);
   });
 
   for (const command of ["tasks:open-details", "core:confirm"]) {
-    it(`reveals the newly visible output once for ${command} without scrolling it`, async () => {
-      const reveal = spyOn(lumine.scrollbars, "reveal").and.callThrough();
+    it(`reveals the newly visible output once for ${command} without scrolling it`, async (t) => {
+      const reveal = t.mock.method(lumine.scrollbars, "reveal");
       const position = [panel.output.scrollTop, panel.output.scrollLeft];
 
       await lumine.commands.dispatch(row(), command);
 
-      expect(panel.mode).toBe("details");
-      expect(reveal).toHaveBeenCalledOnceWith(panel.output);
+      assert.equal(panel.mode, "details");
+      assert.deepEqual(
+        reveal.mock.calls.map((call) => call.arguments),
+        [[panel.output]],
+      );
       await expectActivity(controllers[1]);
-      expect([panel.output.scrollTop, panel.output.scrollLeft]).toEqual(position);
+      assert.deepEqual([panel.output.scrollTop, panel.output.scrollLeft], position);
     });
   }
 
   for (const command of ["tasks:back-to-history", "core:cancel"]) {
-    it(`reveals the newly visible history once for ${command} without scrolling it`, async () => {
+    it(`reveals the newly visible history once for ${command} without scrolling it`, async (t) => {
       panel.showJob(row().dataset.jobId);
       await window.waitForFrames(
         () => controllers[1].geometry?.visible && controllers[0].geometry?.visible === false,
         { description: "the output and hidden history geometry to settle before returning" },
       );
       const position = [panel.list.scrollTop, panel.list.scrollLeft];
-      const reveal = spyOn(lumine.scrollbars, "reveal").and.callThrough();
+      const reveal = t.mock.method(lumine.scrollbars, "reveal");
 
       await lumine.commands.dispatch(panel.output, command);
 
-      expect(panel.mode).toBe("list");
-      expect(reveal).toHaveBeenCalledOnceWith(panel.list);
+      assert.equal(panel.mode, "list");
+      assert.deepEqual(
+        reveal.mock.calls.map((call) => call.arguments),
+        [[panel.list]],
+      );
       await expectActivity(controllers[0]);
-      expect([panel.list.scrollTop, panel.list.scrollLeft]).toEqual(position);
+      assert.deepEqual([panel.list.scrollTop, panel.list.scrollLeft], position);
     });
   }
 
-  it("reveals the output once when a history row is clicked", async () => {
-    const reveal = spyOn(lumine.scrollbars, "reveal").and.callThrough();
+  it("reveals the output once when a history row is clicked", async (t) => {
+    const reveal = t.mock.method(lumine.scrollbars, "reveal");
 
     row().click();
 
-    expect(panel.mode).toBe("details");
-    expect(reveal).toHaveBeenCalledOnceWith(panel.output);
+    assert.equal(panel.mode, "details");
+    assert.deepEqual(
+      reveal.mock.calls.map((call) => call.arguments),
+      [[panel.output]],
+    );
     await expectActivity(controllers[1]);
   });
 
   for (const gesture of ["Enter", "Space", "click"]) {
-    it(`reveals history once when Back is activated with native ${gesture}`, async () => {
+    it(`reveals history once when Back is activated with native ${gesture}`, async (t) => {
       panel.showJob(row().dataset.jobId);
       await window.waitForFrames(
         () => controllers[1].geometry?.visible && controllers[0].geometry?.visible === false,
@@ -331,9 +365,9 @@ describe("Tasks scrollbar navigation", () => {
           description: "native keyboard input to belong to the spec window",
         });
         panel.backButton.focus({ preventScroll: true });
-        expect(document.activeElement).toBe(panel.backButton);
+        assert.equal(document.activeElement, panel.backButton);
       }
-      const reveal = spyOn(lumine.scrollbars, "reveal").and.callThrough();
+      const reveal = t.mock.method(lumine.scrollbars, "reveal");
 
       if (gesture !== "click") {
         for (const type of ["keyDown", "char", "keyUp"])
@@ -346,57 +380,67 @@ describe("Tasks scrollbar navigation", () => {
       await window.waitForFrames(() => panel.mode === "list", {
         description: "native Back activation to return to history",
       });
-      expect(reveal).toHaveBeenCalledOnceWith(panel.list);
+      assert.deepEqual(
+        reveal.mock.calls.map((call) => call.arguments),
+        [[panel.list]],
+      );
       await expectActivity(controllers[0]);
     });
   }
 
-  it("keeps cancellation in history quiet while returning focus to the workspace", async () => {
-    const activate = jasmine.createSpy("activate center");
-    spyOn(lumine.workspace.getCenter(), "getActivePane").and.returnValue({ activate });
-    const reveal = spyOn(lumine.scrollbars, "reveal");
+  it("keeps cancellation in history quiet while returning focus to the workspace", async (t) => {
+    const activate = t.mock.fn();
+    t.mock.method(
+      lumine.workspace.getCenter(),
+      "getActivePane",
+      (
+        (value) => () =>
+          value
+      )({ activate }),
+    );
+    const reveal = t.mock.method(lumine.scrollbars, "reveal", () => {});
 
     await lumine.commands.dispatch(panel.list, "core:cancel");
 
-    expect(activate).toHaveBeenCalledTimes(1);
-    expect(panel.mode).toBe("list");
-    expect(reveal).not.toHaveBeenCalled();
+    assert.equal(activate.mock.callCount(), 1);
+    assert.equal(panel.mode, "list");
+    assert.equal(reveal.mock.callCount(), 0);
   });
 
-  it("does not reveal for empty or invalid history confirmation", async () => {
+  it("does not reveal for empty or invalid history confirmation", async (t) => {
     jobs = [];
     events.emit("change");
-    expect(panel.list.children.length).toBe(0);
-    const reveal = spyOn(lumine.scrollbars, "reveal");
+    assert.ok(panel.list.children.length === 0);
+    const reveal = t.mock.method(lumine.scrollbars, "reveal", () => {});
 
     await lumine.commands.dispatch(panel.list, "core:confirm");
     await lumine.commands.dispatch(panel.list, "tasks:open-details");
 
-    expect(panel.mode).toBe("list");
-    expect(reveal).not.toHaveBeenCalled();
+    assert.equal(panel.mode, "list");
+    assert.equal(reveal.mock.callCount(), 0);
   });
 
-  it("preserves native row links and details input cancellation without activity", async () => {
+  it("preserves native row links and details input cancellation without activity", async (t) => {
     const sourceLink = panel.rows.get(row().dataset.jobId).sourceLink;
-    const reveal = spyOn(lumine.scrollbars, "reveal");
-    expect(lumine.commands.canDispatch(sourceLink, "core:confirm")).toBeFalse();
+    const reveal = t.mock.method(lumine.scrollbars, "reveal", () => {});
+    assert.equal(lumine.commands.canDispatch(sourceLink, "core:confirm"), false);
     await lumine.commands.dispatch(sourceLink, "core:confirm");
     panel.showJob(row().dataset.jobId);
     const input = document.createElement("input");
     panel.detailsView.append(input);
-    expect(lumine.commands.canDispatch(input, "core:cancel")).toBeFalse();
+    assert.equal(lumine.commands.canDispatch(input, "core:cancel"), false);
     await lumine.commands.dispatch(input, "core:cancel");
 
-    expect(panel.mode).toBe("details");
-    expect(reveal).not.toHaveBeenCalled();
+    assert.equal(panel.mode, "details");
+    assert.equal(reveal.mock.callCount(), 0);
   });
 
   for (const gesture of ["Enter", "click"]) {
-    it(`reveals history once when a source link is opened with native ${gesture}`, async () => {
+    it(`reveals history once when a source link is opened with native ${gesture}`, async (t) => {
       const selected = jobs.find((job) => job.id === row().dataset.jobId);
       const sourceLink = panel.rows.get(selected.id).sourceLink;
-      const open = spyOn(lumine.workspace, "open").and.resolveTo();
-      const reveal = spyOn(lumine.scrollbars, "reveal").and.callThrough();
+      const open = t.mock.method(lumine.workspace, "open", async () => {});
+      const reveal = t.mock.method(lumine.scrollbars, "reveal");
       const position = [panel.list.scrollTop, panel.list.scrollLeft];
       sourceLink.focus();
 
@@ -404,51 +448,57 @@ describe("Tasks scrollbar navigation", () => {
         sourceLink.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
       else sourceLink.click();
 
-      expect(open).toHaveBeenCalledOnceWith(selected.filePath, { searchAllPanes: true });
-      expect(reveal).toHaveBeenCalledOnceWith(panel.list);
+      assert.deepEqual(
+        open.mock.calls.map((call) => call.arguments),
+        [[selected.filePath, { searchAllPanes: true }]],
+      );
+      assert.deepEqual(
+        reveal.mock.calls.map((call) => call.arguments),
+        [[panel.list]],
+      );
       await expectActivity(controllers[0]);
-      expect(panel.mode).toBe("list");
-      expect(panel.getSelectedJob()).toBeNull();
-      expect([panel.list.scrollTop, panel.list.scrollLeft]).toEqual(position);
+      assert.equal(panel.mode, "list");
+      assert.equal(panel.getSelectedJob(), null);
+      assert.deepEqual([panel.list.scrollTop, panel.list.scrollLeft], position);
     });
   }
 
-  it("does not reveal for a missing source file or a stale source row", async () => {
+  it("does not reveal for a missing source file or a stale source row", async (t) => {
     const selected = jobs[0];
     selected.filePath = null;
-    const open = spyOn(lumine.workspace, "open");
-    const reveal = spyOn(lumine.scrollbars, "reveal");
+    const open = t.mock.method(lumine.workspace, "open", () => {});
+    const reveal = t.mock.method(lumine.scrollbars, "reveal", () => {});
 
     await panel.openSource(selected.id);
     await panel.openSource("removed-job");
 
-    expect(open).not.toHaveBeenCalled();
-    expect(reveal).not.toHaveBeenCalled();
+    assert.equal(open.mock.callCount(), 0);
+    assert.equal(reveal.mock.callCount(), 0);
   });
 
-  it("keeps programmatic view changes and job refreshes quiet", () => {
-    const reveal = spyOn(lumine.scrollbars, "reveal");
+  it("keeps programmatic view changes and job refreshes quiet", (t) => {
+    const reveal = t.mock.method(lumine.scrollbars, "reveal", () => {});
     panel.showJob(row().dataset.jobId);
     events.emit("change");
     panel.showList();
     events.emit("targets");
 
-    expect(panel.mode).toBe("list");
-    expect(reveal).not.toHaveBeenCalled();
+    assert.equal(panel.mode, "list");
+    assert.equal(reveal.mock.callCount(), 0);
   });
 
-  it("does not reveal for task controls, sorting or clearing history", async () => {
+  it("does not reveal for task controls, sorting or clearing history", async (t) => {
     const selected = jobs.find((job) => job.id === row().dataset.jobId);
     selected.state = "running";
     events.emit("change");
-    const reveal = spyOn(lumine.scrollbars, "reveal");
+    const reveal = t.mock.method(lumine.scrollbars, "reveal", () => {});
     await lumine.commands.dispatch(row(), "tasks:stop-task");
     panel.headers.get("target").button.click();
     panel.runButton.click();
     await lumine.commands.dispatch(panel.list, "tasks:clear-list");
 
-    expect(selected.stop).toHaveBeenCalledTimes(1);
-    expect(manager.removeLog).toHaveBeenCalled();
-    expect(reveal).not.toHaveBeenCalled();
+    assert.equal(selected.stop.mock.callCount(), 1);
+    assert.ok(manager.removeLog.mock.callCount() > 0);
+    assert.equal(reveal.mock.callCount(), 0);
   });
 });

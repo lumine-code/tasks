@@ -1,3 +1,6 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
 const path = require("node:path");
 const childProcess = require("node:child_process");
 const { EventEmitter } = require("node:events");
@@ -8,22 +11,21 @@ describe("Shared build tasks", () => {
   const source = path.join(__dirname, "first.source");
   const second = path.join(__dirname, "second.source");
   const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
-  function transport() {
+  function transport(t) {
     const child = new EventEmitter();
     child.stdout = new PassThrough();
     child.stderr = new PassThrough();
-    child.kill = jasmine.createSpy("kill").and.callFake((signal) => {
+    child.kill = t.mock.fn((signal) => {
       queueMicrotask(() => child.emit("close", null, signal));
       return true;
     });
     children.push(child);
     return child;
   }
-  beforeEach(() => {
-    jasmine.useRealClock();
-    manager = new (require("../lib/task-manager"))();
+  beforeEach((t) => {
+    manager = new (require("../../lib/task-manager"))();
     children = [];
-    spawn = spyOn(childProcess, "spawn").and.callFake(transport);
+    spawn = t.mock.method(childProcess, "spawn", () => transport(t));
     provider = {
       id: "fixture",
       name: "Fixture",
@@ -49,45 +51,45 @@ describe("Shared build tasks", () => {
   async function started(filePath = source) {
     const job = run(filePath);
     await window.conditionPromise(() => Boolean(job.process), "the task fixture to start");
-    expect(job.state).toBe("running");
+    assert.equal(job.state, "running");
     return job;
   }
 
   it("declares artifacts before spawning and completes after output closes", async () => {
     const start = manager.onDidStartJob((job) => {
-      expect(spawn).not.toHaveBeenCalled();
-      expect(job.artifacts[0].path).toBe(source + ".pdf");
+      assert.equal(spawn.mock.callCount(), 0);
+      assert.equal(job.artifacts[0].path, source + ".pdf");
     });
     const job = await started();
     children[0].stdout.write(Buffer.from("actual output"));
     children[0].emit("exit", 0, null);
-    expect(job.state).toBe("running");
+    assert.equal(job.state, "running");
     children[0].emit("close", 0, null);
-    expect(await job.completion).toBe(job);
-    expect(job.state).toBe("passed");
-    expect(job.stdout).toBe("actual output");
-    expect(job.log.getText()).toContain("actual output");
-    expect(manager.getLogs()).toEqual([job]);
+    assert.equal(await job.completion, job);
+    assert.equal(job.state, "passed");
+    assert.equal(job.stdout, "actual output");
+    assert.ok(job.log.getText().includes("actual output"));
+    assert.deepEqual(manager.getLogs(), [job]);
     start.dispose();
   });
 
   it("runs independent documents concurrently and deduplicates one document", async () => {
     const first = await started();
-    expect(run()).toBe(first);
+    assert.equal(run(), first);
     const other = await started(second);
-    expect(manager.getJobs({ activeOnly: true })).toEqual([first, other]);
+    assert.deepEqual(manager.getJobs({ activeOnly: true }), [first, other]);
     children[0].emit("close", 1, null);
     children[1].emit("close", 0, null);
     await Promise.all([first.completion, other.completion]);
-    expect(first.state).toBe("failed");
-    expect(other.state).toBe("passed");
+    assert.equal(first.state, "failed");
+    assert.equal(other.state, "passed");
   });
 
   it("canonicalizes roots before deduplicating child documents", async () => {
     provider.resolve = () => source;
     const job = await started();
-    expect(run(second)).toBe(job);
-    expect(spawn).toHaveBeenCalledTimes(1);
+    assert.equal(run(second), job);
+    assert.equal(spawn.mock.callCount(), 1);
   });
 
   it("retains separate stderr and decodes split UTF-8 bytes", async () => {
@@ -96,8 +98,8 @@ describe("Shared build tasks", () => {
     for (const byte of bytes) children[0].stderr.write(Buffer.from([byte]));
     children[0].emit("close", 0, null);
     await job.completion;
-    expect(job.stderr).toBe("żółć ┌─");
-    expect(job.stdout).toBe("");
+    assert.equal(job.stderr, "żółć ┌─");
+    assert.equal(job.stdout, "");
   });
 
   it("keeps diagnostics of other documents when one task starts again", async () => {
@@ -122,9 +124,12 @@ describe("Shared build tasks", () => {
     const other = await started(second);
     children[1].emit("close", 0, null);
     await other.completion;
-    expect(manager.getMessages().length).toBe(2);
+    assert.equal(manager.getMessages().length, 2);
     run();
-    expect(manager.getMessages().map((message) => message.excerpt)).toEqual([second]);
+    assert.deepEqual(
+      manager.getMessages().map((message) => message.excerpt),
+      [second],
+    );
   });
 
   it("reports preparation failures as finished logs without launching", async () => {
@@ -133,9 +138,9 @@ describe("Shared build tasks", () => {
     };
     const job = run();
     await job.completion;
-    expect(job.state).toBe("failed");
-    expect(job.log.getText()).toContain("No compiler");
-    expect(spawn).not.toHaveBeenCalled();
+    assert.equal(job.state, "failed");
+    assert.ok(job.log.getText().includes("No compiler"));
+    assert.equal(spawn.mock.callCount(), 0);
   });
 
   it("settles cancellation while preparation ignores the abort signal", async () => {
@@ -146,34 +151,34 @@ describe("Shared build tasks", () => {
       });
     const job = run();
     await tick();
-    expect(job.stop()).toBeTrue();
+    assert.equal(job.stop(), true);
     await job.completion;
-    expect(job.state).toBe("cancelled");
+    assert.equal(job.state, "cancelled");
     release({ cmd: "late compiler" });
     await tick();
-    expect(spawn).not.toHaveBeenCalled();
+    assert.equal(spawn.mock.callCount(), 0);
   });
 
-  it("observes a plan failure after cancellation during execution description", async () => {
+  it("observes a plan failure after cancellation during execution description", async (t) => {
     const { promise: plan, reject } = Promise.withResolvers();
-    const observe = jasmine.createSpy("observe plan").and.callFake((resolve, fail) => {
+    const observe = t.mock.fn((resolve, fail) => {
       plan.then(resolve, fail);
     });
     provider.describeExecution = () => {
-      expect(job.stop()).toBeTrue();
+      assert.equal(job.stop(), true);
       return { then: observe };
     };
     const job = run();
     await job.completion;
     reject(new Error("Task description failed after cancellation"));
     await tick();
-    expect(observe).toHaveBeenCalledTimes(1);
-    expect(observe.calls.first()?.args.map((handler) => typeof handler)).toEqual([
-      "function",
-      "function",
-    ]);
-    expect(job.state).toBe("cancelled");
-    expect(spawn).not.toHaveBeenCalled();
+    assert.equal(observe.mock.callCount(), 1);
+    assert.deepEqual(
+      observe.mock.calls.at(0)?.arguments.map((handler) => typeof handler),
+      ["function", "function"],
+    );
+    assert.equal(job.state, "cancelled");
+    assert.equal(spawn.mock.callCount(), 0);
   });
 
   it("settles cancellation while result collection ignores the abort signal", async () => {
@@ -185,21 +190,21 @@ describe("Shared build tasks", () => {
     const job = await started();
     children[0].emit("close", 0, null);
     await tick();
-    expect(job.state).toBe("collecting");
+    assert.equal(job.state, "collecting");
     job.stop();
     await job.completion;
     release({ diagnostics: [{ excerpt: "stale" }] });
     await tick();
-    expect(job.state).toBe("cancelled");
-    expect(job.diagnostics).toEqual([]);
+    assert.equal(job.state, "cancelled");
+    assert.deepEqual(job.diagnostics, []);
   });
 
   it("cancels a reentrant start before it can acquire a process", async () => {
     manager.onDidStartJob(() => registration.dispose());
     const job = run();
     await job.completion;
-    expect(job.state).toBe("cancelled");
-    expect(spawn).not.toHaveBeenCalled();
+    assert.equal(job.state, "cancelled");
+    assert.equal(spawn.mock.callCount(), 0);
   });
 
   it("removes only the disposed provider's jobs and diagnostics", async () => {
@@ -209,20 +214,20 @@ describe("Shared build tasks", () => {
     await window.conditionPromise(() => Boolean(other.process), "the other provider to start");
     registration.dispose();
     await job.completion;
-    expect(job.state).toBe("cancelled");
-    expect(other.state).toBe("running");
+    assert.equal(job.state, "cancelled");
+    assert.equal(other.state, "running");
     secondRegistration.dispose();
     await other.completion;
   });
 
   it("coalesces saves during a task into one rerun", async () => {
     const job = await started();
-    for (let index = 0; index < 4; index++) expect(run(source, "save")).toBe(job);
+    for (let index = 0; index < 4; index++) assert.equal(run(source, "save"), job);
     children[0].emit("close", 0, null);
     await job.completion;
     await window.conditionPromise(() => children.length === 2, "the queued save to start");
-    expect(spawn).toHaveBeenCalledTimes(2);
-    expect(manager.getJobs().length).toBe(2);
+    assert.equal(spawn.mock.callCount(), 2);
+    assert.equal(manager.getJobs().length, 2);
   });
 
   it("keeps completed history bounded without discarding active tasks", async () => {
@@ -234,9 +239,9 @@ describe("Shared build tasks", () => {
     const next = await started();
     children[2].emit("close", 0, null);
     await next.completion;
-    expect(manager.getJobs()).toEqual([active, next]);
-    expect(manager.removeLog(active.id)).toBeFalse();
-    expect(manager.removeLog(next.id)).toBeTrue();
+    assert.deepEqual(manager.getJobs(), [active, next]);
+    assert.equal(manager.removeLog(active.id), false);
+    assert.equal(manager.removeLog(next.id), true);
     lumine.config.unset("tasks.maxHistory");
   });
 
@@ -244,53 +249,65 @@ describe("Shared build tasks", () => {
     lumine.config.set("tasks.maxOutputCharacters", 1000);
     const job = await started();
     children[0].stdout.write("a".repeat(20000));
-    expect(job.stdout.length).toBe(1000);
-    expect(job.log.getText().length).toBeLessThanOrEqual(1000);
-    expect(job.outputTruncated).toBeTrue();
+    assert.equal(job.stdout.length, 1000);
+    assert.ok(job.log.getText().length <= 1000);
+    assert.equal(job.outputTruncated, true);
     lumine.config.unset("tasks.maxOutputCharacters");
   });
 
-  it("keeps command availability lookups free of provider filesystem work", () => {
-    provider.resolve = jasmine.createSpy("resolve").and.throwError("Filesystem query");
-    expect(manager.getJob({ providerId: "fixture", filePath: source })).toBeNull();
-    expect(manager.getMessages({ providerId: "fixture", filePath: source })).toEqual([]);
-    expect(provider.resolve).not.toHaveBeenCalled();
+  it("keeps command availability lookups free of provider filesystem work", (t) => {
+    provider.resolve = t.mock.fn(() => {
+      throw new Error("Filesystem query");
+    });
+    assert.equal(manager.getJob({ providerId: "fixture", filePath: source }), null);
+    assert.deepEqual(manager.getMessages({ providerId: "fixture", filePath: source }), []);
+    assert.equal(provider.resolve.mock.callCount(), 0);
   });
 
-  it("associates a known custom output without provider callbacks or filesystem discovery", () => {
+  it("associates a known custom output without provider callbacks or filesystem discovery", (t) => {
     const artifactPath = path.join(__dirname, "custom-output", "preview.pdf");
-    provider.resolve = jasmine.createSpy("resolve").and.throwError("No root discovery");
-    provider.supports = jasmine.createSpy("supports").and.throwError("No provider predicate");
-    const changed = jasmine.createSpy("artifact association changed");
+    provider.resolve = t.mock.fn(() => {
+      throw new Error("No root discovery");
+    });
+    provider.supports = t.mock.fn(() => {
+      throw new Error("No provider predicate");
+    });
+    const changed = t.mock.fn();
     const lease = manager.onDidChangeArtifactTargets(changed);
-    const invalidate = spyOn(lumine.commands, "invalidateAvailability").and.callThrough();
+    const invalidate = t.mock.method(lumine.commands, "invalidateAvailability");
     const target = { providerId: "fixture", filePath: source };
-    expect(manager.associateArtifact(target, artifactPath)).toBeTrue();
-    expect(manager.getArtifactTarget(artifactPath)).toEqual(target);
+    assert.equal(manager.associateArtifact(target, artifactPath), true);
+    assert.deepEqual(manager.getArtifactTarget(artifactPath), target);
     const retained = manager.getArtifactTarget(artifactPath);
     retained.filePath = second;
-    expect(manager.getArtifactTarget(artifactPath)).toEqual(target);
-    expect(
+    assert.deepEqual(manager.getArtifactTarget(artifactPath), target);
+    assert.equal(
       manager.associateArtifact(target, path.join(__dirname, "custom-output", ".", "preview.pdf")),
-    ).toBeFalse();
+      false,
+    );
     if (process.platform === "win32") {
-      expect(manager.getArtifactTarget(artifactPath.toUpperCase())).toEqual(target);
-      expect(
+      assert.deepEqual(manager.getArtifactTarget(artifactPath.toUpperCase()), target);
+      assert.equal(
         manager.associateArtifact({ ...target, filePath: source.toUpperCase() }, artifactPath),
-      ).toBeFalse();
+        false,
+      );
     }
-    expect(manager.associateArtifact(null, artifactPath)).toBeFalse();
-    expect(manager.associateArtifact({ ...target, filePath: "" }, artifactPath)).toBeFalse();
-    expect(manager.associateArtifact(target, "bad\0path")).toBeFalse();
-    expect(
+    assert.equal(manager.associateArtifact(null, artifactPath), false);
+    assert.equal(manager.associateArtifact({ ...target, filePath: "" }, artifactPath), false);
+    assert.equal(manager.associateArtifact(target, "bad\0path"), false);
+    assert.equal(
       manager.associateArtifact({ ...target, providerId: "missing" }, artifactPath),
-    ).toBeFalse();
-    expect(manager.getArtifactTarget(null)).toBeNull();
-    expect(manager.getArtifactTarget(" ")).toBeNull();
-    expect(changed).toHaveBeenCalledOnceWith({ artifactPath, target });
-    expect(invalidate).toHaveBeenCalledTimes(1);
-    expect(provider.resolve).not.toHaveBeenCalled();
-    expect(provider.supports).not.toHaveBeenCalled();
+      false,
+    );
+    assert.equal(manager.getArtifactTarget(null), null);
+    assert.equal(manager.getArtifactTarget(" "), null);
+    assert.deepEqual(
+      changed.mock.calls.map((call) => call.arguments),
+      [[{ artifactPath, target }]],
+    );
+    assert.equal(invalidate.mock.callCount(), 1);
+    assert.equal(provider.resolve.mock.callCount(), 0);
+    assert.equal(provider.supports.mock.callCount(), 0);
     lease.dispose();
   });
 
@@ -304,21 +321,25 @@ describe("Shared build tasks", () => {
     const secondOutput = path.join(__dirname, "second-custom.pdf");
     const firstTarget = { providerId: "fixture", filePath: source };
     const otherTarget = { providerId: "other", filePath: second };
-    expect(manager.associateArtifact(firstTarget, firstOutput)).toBeTrue();
-    expect(manager.associateArtifact(otherTarget, secondOutput)).toBeTrue();
+    assert.equal(manager.associateArtifact(firstTarget, firstOutput), true);
+    assert.equal(manager.associateArtifact(otherTarget, secondOutput), true);
     const first = manager.run(manager.getArtifactTarget(firstOutput));
     const other = manager.run(manager.getArtifactTarget(secondOutput));
     await window.conditionPromise(
       () => Boolean(first.process && other.process),
       "both artifact targets to start",
     );
-    expect(first.providerId).toBe("fixture");
-    expect(first.filePath).toBe(source);
-    expect(other.providerId).toBe("other");
-    expect(other.filePath).toBe(second);
-    expect(spawn).toHaveBeenCalledTimes(2);
-    expect(spawn.calls.allArgs().map((args) => args[1])).toEqual(
-      jasmine.arrayContaining([[source], [second]]),
+    assert.equal(first.providerId, "fixture");
+    assert.equal(first.filePath, source);
+    assert.equal(other.providerId, "other");
+    assert.equal(other.filePath, second);
+    assert.equal(spawn.mock.callCount(), 2);
+    assert.deepEqual(
+      spawn.mock.calls
+        .map((call) => call.arguments)
+        .map((args) => args[1])
+        .sort(),
+      [[source], [second]].sort(),
     );
     children[0].emit("close", 0, null);
     children[1].emit("close", 0, null);
@@ -329,15 +350,16 @@ describe("Shared build tasks", () => {
   it("keeps the latest artifact mapping and never falls back to an earlier provider", () => {
     const otherRegistration = manager.registerProvider({ ...provider, id: "other" });
     const output = path.join(__dirname, "shared.pdf");
-    expect(
+    assert.equal(
       manager.associateArtifact({ providerId: "fixture", filePath: source }, output),
-    ).toBeTrue();
+      true,
+    );
     const target = { providerId: "other", filePath: second };
-    expect(manager.associateArtifact(target, output)).toBeTrue();
+    assert.equal(manager.associateArtifact(target, output), true);
     registration.dispose();
-    expect(manager.getArtifactTarget(output)).toEqual(target);
+    assert.deepEqual(manager.getArtifactTarget(output), target);
     otherRegistration.dispose();
-    expect(manager.getArtifactTarget(output)).toBeNull();
+    assert.equal(manager.getArtifactTarget(output), null);
   });
 
   it("publishes normalized artifacts before start and after collection, without output-event duplicates", async () => {
@@ -355,21 +377,21 @@ describe("Shared build tasks", () => {
     const changes = [];
     const lease = manager.onDidChangeArtifactTargets((change) => changes.push(change));
     const startLease = manager.onDidStartJob(() => {
-      expect(manager.getArtifactTarget(prepared)).toEqual(target);
+      assert.deepEqual(manager.getArtifactTarget(prepared), target);
     });
     const job = await started();
     children[0].stdout.write("first output\n");
     children[0].stderr.write("second output\n");
-    expect(changes).toEqual([{ artifactPath: prepared, target }]);
+    assert.deepEqual(changes, [{ artifactPath: prepared, target }]);
     children[0].emit("close", 0, null);
     await job.completion;
-    expect(changes).toEqual([
+    assert.deepEqual(changes, [
       { artifactPath: prepared, target },
       { artifactPath: collected, target },
     ]);
-    expect(manager.removeLog(job.id)).toBeTrue();
-    expect(manager.getArtifactTarget(collected)).toEqual(target);
-    expect(changes.length).toBe(2);
+    assert.equal(manager.removeLog(job.id), true);
+    assert.deepEqual(manager.getArtifactTarget(collected), target);
+    assert.equal(changes.length, 2);
     startLease.dispose();
     lease.dispose();
   });
@@ -382,8 +404,8 @@ describe("Shared build tasks", () => {
     const other = await started(second);
     children[1].emit("close", 0, null);
     await other.completion;
-    expect(first.log.destroyed).toBeTrue();
-    expect(manager.getArtifactTarget(source + ".pdf")).toEqual({
+    assert.equal(first.log.destroyed, true);
+    assert.deepEqual(manager.getArtifactTarget(source + ".pdf"), {
       providerId: "fixture",
       filePath: source,
     });
@@ -398,16 +420,16 @@ describe("Shared build tasks", () => {
     const nextTarget = { providerId: "fixture", filePath: second };
     manager.associateArtifact(firstTarget, output);
     registration.dispose();
-    expect(manager.getArtifactTarget(output)).toBeNull();
+    assert.equal(manager.getArtifactTarget(output), null);
     const nextRegistration = manager.registerProvider({ ...provider });
-    expect(manager.getArtifactTarget(output)).toBeNull();
+    assert.equal(manager.getArtifactTarget(output), null);
     manager.associateArtifact(nextTarget, output);
     registration.dispose();
-    expect(manager.getArtifactTarget(output)).toEqual(nextTarget);
+    assert.deepEqual(manager.getArtifactTarget(output), nextTarget);
     manager.dispose();
-    expect(manager.getArtifactTarget(output)).toBeNull();
-    expect(manager.associateArtifact(nextTarget, output)).toBeFalse();
-    expect(changes).toEqual([
+    assert.equal(manager.getArtifactTarget(output), null);
+    assert.equal(manager.associateArtifact(nextTarget, output), false);
+    assert.deepEqual(changes, [
       { artifactPath: output, target: firstTarget },
       { artifactPath: output, target: null },
       { artifactPath: output, target: nextTarget },
@@ -429,8 +451,8 @@ describe("Shared build tasks", () => {
     await job.completion;
     release({ cmd: "fixture", artifacts: [{ path: output, kind: "pdf" }] });
     await tick();
-    expect(manager.getArtifactTarget(output)).toBeNull();
-    expect(spawn).not.toHaveBeenCalled();
+    assert.equal(manager.getArtifactTarget(output), null);
+    assert.equal(spawn.mock.callCount(), 0);
   });
 
   it("does not publish a late artifact from cancelled result collection", async () => {
@@ -447,7 +469,7 @@ describe("Shared build tasks", () => {
     await job.completion;
     release({ artifacts: [{ path: output, kind: "pdf" }] });
     await tick();
-    expect(manager.getArtifactTarget(output)).toBeNull();
+    assert.equal(manager.getArtifactTarget(output), null);
   });
 
   it("does not let retired collection overwrite an association from a replacement provider", async () => {
@@ -467,8 +489,8 @@ describe("Shared build tasks", () => {
     await job.completion;
     release({ artifacts: [{ path: output, kind: "pdf" }] });
     await tick();
-    expect(manager.getArtifactTarget(output)).toEqual(target);
-    expect(manager.getArtifactTarget(source + ".pdf")).toBeNull();
+    assert.deepEqual(manager.getArtifactTarget(output), target);
+    assert.equal(manager.getArtifactTarget(source + ".pdf"), null);
     nextRegistration.dispose();
   });
 
@@ -492,15 +514,15 @@ describe("Shared build tasks", () => {
     });
     const job = run();
     await job.completion;
-    expect(job.state).toBe("cancelled");
-    expect(manager.getArtifactTarget(firstOutput)).toBeNull();
-    expect(manager.getArtifactTarget(secondOutput)).toEqual(target);
-    expect(spawn).not.toHaveBeenCalled();
+    assert.equal(job.state, "cancelled");
+    assert.equal(manager.getArtifactTarget(firstOutput), null);
+    assert.deepEqual(manager.getArtifactTarget(secondOutput), target);
+    assert.equal(spawn.mock.callCount(), 0);
     replacement.dispose();
   });
 
   it("holds an actual compiler's output reservation until its process tree closes", async () => {
-    spawn.and.callThrough();
+    spawn.mock.restore();
     const output = source + ".pdf";
     provider.getExclusiveOutput = () => output;
     provider.prepare = () => ({
@@ -532,17 +554,17 @@ describe("Shared build tasks", () => {
         await new Promise((resolve) => setTimeout(resolve, 10));
       }
       descendant = Number.parseInt(job.stdout, 10);
-      expect(alive(descendant)).toBeTrue();
-      expect(job.outputLease).toBeDefined();
+      assert.equal(alive(descendant), true);
+      assert.notEqual(job.outputLease, undefined);
       const successor = manager.withOutputLocks([output], () => ({
         compilerClosed: job.processClosed,
         descendantAlive: alive(descendant),
       }));
-      expect(job.stop()).toBeTrue();
-      expect(job.stop()).toBeFalse();
+      assert.equal(job.stop(), true);
+      assert.equal(job.stop(), false);
       await job.completion;
-      expect(job.state).toBe("cancelled");
-      expect(await successor).toEqual({ compilerClosed: true, descendantAlive: false });
+      assert.equal(job.state, "cancelled");
+      assert.deepEqual(await successor, { compilerClosed: true, descendantAlive: false });
     } finally {
       job.stop();
       if (descendant && alive(descendant)) process.kill(descendant, "SIGKILL");
@@ -556,22 +578,31 @@ describe("Shared build tasks", () => {
         const child = job.process;
         child.pid = 4321;
         const sweep = new EventEmitter();
-        spawn.and.returnValue(sweep);
+        spawn.mock.mockImplementation(() => sweep);
         job.stop();
-        expect(spawn).toHaveBeenCalledWith("taskkill", ["/PID", "4321", "/T", "/F"], {
-          windowsHide: true,
-          stdio: "ignore",
-        });
+        assert.ok(
+          ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
+            spawn.mock.calls,
+            [
+              "taskkill",
+              ["/PID", "4321", "/T", "/F"],
+              {
+                windowsHide: true,
+                stdio: "ignore",
+              },
+            ],
+          ),
+        );
 
         if (rootClosesFirst) child.emit("close", 1, null);
         else sweep.emit("close", 0, null);
         await tick();
-        expect(job.state).toBe("running");
-        expect(child.kill).not.toHaveBeenCalled();
+        assert.equal(job.state, "running");
+        assert.equal(child.kill.mock.callCount(), 0);
 
         if (rootClosesFirst) sweep.emit("close", 0, null);
         else child.emit("close", 1, null);
-        expect((await job.completion).state).toBe("cancelled");
+        assert.equal((await job.completion).state, "cancelled");
       });
     }
 
@@ -581,47 +612,63 @@ describe("Shared build tasks", () => {
       const child = job.process;
       child.pid = 4321;
       const sweep = new EventEmitter();
-      spawn.and.returnValue(sweep);
+      spawn.mock.mockImplementation(() => sweep);
       job.stop();
       child.emit("close", 0, null);
       sweep.emit("close", 128, null);
       await job.completion;
-      expect(job.state).toBe("cancelled");
-      expect(job.terminationError?.message).toContain("taskkill 128");
-      expect(job.log.getText()).toContain("Unable to verify termination");
+      assert.equal(job.state, "cancelled");
+      assert.ok(job.terminationError?.message.includes("taskkill 128"));
+      assert.ok(job.log.getText().includes("Unable to verify termination"));
     });
 
-    it("finishes an unverified stop when a descendant keeps the compiler's pipes open", async () => {
-      const release = jasmine.createSpy("release output with the termination error");
-      spyOn(require("../lib/output-lease"), "acquireOutputLocks").and.resolveTo({ release });
+    it("finishes an unverified stop when a descendant keeps the compiler's pipes open", async (t) => {
+      const release = t.mock.fn();
+      t.mock.method(
+        require("../../lib/output-lease"),
+        "acquireOutputLocks",
+        (
+          (value) => () =>
+            Promise.resolve(value)
+        )({ release }),
+      );
       provider.getExclusiveOutput = () => source + ".pdf";
-      provider.retireExecution = jasmine.createSpy("retire the output directory");
-      const finished = jasmine.createSpy("did-finish-job");
+      provider.retireExecution = t.mock.fn();
+      const finished = t.mock.fn();
       manager.onDidFinishJob(finished);
       const job = await started();
       const child = job.process;
       child.pid = 4321;
-      child.kill.and.callFake(() => {
+      child.kill.mock.mockImplementation(() => {
         queueMicrotask(() => child.emit("exit", null, "SIGKILL"));
         return true;
       });
       const sweep = new EventEmitter();
-      spawn.and.returnValue(sweep);
+      spawn.mock.mockImplementation(() => sweep);
 
       job.stop();
       sweep.emit("close", 128, null);
-      expect((await job.completion).state).toBe("cancelled");
-      expect(job.processClosed).not.toBeTrue();
-      expect(child.stdout.destroyed).toBeTrue();
-      expect(child.stderr.destroyed).toBeTrue();
-      expect(job.terminationError?.message).toContain("taskkill 128");
-      expect(release).toHaveBeenCalledOnceWith(job.terminationError);
-      expect(provider.retireExecution).not.toHaveBeenCalled();
+      assert.equal((await job.completion).state, "cancelled");
+      assert.notEqual(job.processClosed, true);
+      assert.equal(child.stdout.destroyed, true);
+      assert.equal(child.stderr.destroyed, true);
+      assert.ok(job.terminationError?.message.includes("taskkill 128"));
+      assert.deepEqual(
+        release.mock.calls.map((call) => call.arguments),
+        [[job.terminationError]],
+      );
+      assert.equal(provider.retireExecution.mock.callCount(), 0);
 
       child.emit("close", null, "SIGKILL");
       await tick();
-      expect(finished).toHaveBeenCalledOnceWith(job);
-      expect(release).toHaveBeenCalledOnceWith(job.terminationError);
+      assert.deepEqual(
+        finished.mock.calls.map((call) => call.arguments),
+        [[job]],
+      );
+      assert.deepEqual(
+        release.mock.calls.map((call) => call.arguments),
+        [[job.terminationError]],
+      );
     });
 
     for (const timing of ["synchronous", "asynchronous"]) {
@@ -632,23 +679,31 @@ describe("Shared build tasks", () => {
         child.pid = 4321;
         const error = new Error("The sweep could not start.");
         const sweep = new EventEmitter();
-        if (timing === "synchronous") spawn.and.throwError(error);
-        else spawn.and.returnValue(sweep);
+        if (timing === "synchronous")
+          spawn.mock.mockImplementation(
+            ((value) => () => {
+              throw typeof value === "string" ? new Error(value) : value;
+            })(error),
+          );
+        else spawn.mock.mockImplementation(() => sweep);
         job.stop();
         if (timing === "asynchronous") {
           sweep.emit("error", error);
           sweep.emit("close", 0, null);
         }
 
-        expect((await job.completion).state).toBe("cancelled");
-        expect(child.kill).toHaveBeenCalledOnceWith("SIGKILL");
-        expect(job.terminationError?.message).toContain(error.message);
+        assert.equal((await job.completion).state, "cancelled");
+        assert.deepEqual(
+          child.kill.mock.calls.map((call) => call.arguments),
+          [["SIGKILL"]],
+        );
+        assert.ok(job.terminationError?.message.includes(error.message));
       });
     }
   }
 
   it("closes noninteractive standard input instead of leaving a compiler waiting", async () => {
-    spawn.and.callThrough();
+    spawn.mock.restore();
     provider.prepare = () => ({
       cmd: "node",
       args: [
@@ -658,8 +713,8 @@ describe("Shared build tasks", () => {
     });
     const job = run();
     await job.completion;
-    expect(job.state).toBe("passed");
-    expect(job.stdout).toBe("eof");
+    assert.equal(job.state, "passed");
+    assert.equal(job.stdout, "eof");
   });
 
   it("keeps a target's latest result after its retained log is removed", async () => {
@@ -669,10 +724,10 @@ describe("Shared build tasks", () => {
     const job = await started();
     children[0].emit("close", 0, null);
     await job.completion;
-    expect(manager.removeLog(job.id)).toBeTrue();
-    expect(manager.getJob({ providerId: "fixture", filePath: source })).toBe(job);
-    expect(job.state).toBe("passed");
-    expect(manager.getJobs()).toEqual([]);
-    expect(manager.getTargets()).toEqual([target]);
+    assert.equal(manager.removeLog(job.id), true);
+    assert.equal(manager.getJob({ providerId: "fixture", filePath: source }), job);
+    assert.equal(job.state, "passed");
+    assert.deepEqual(manager.getJobs(), []);
+    assert.deepEqual(manager.getTargets(), [target]);
   });
 });
