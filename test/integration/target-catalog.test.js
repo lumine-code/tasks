@@ -104,19 +104,185 @@ describe("Tasks target catalog and task identity", () => {
   }
 
   function registerDocumentProvider(options = {}) {
-    subscriptions.add(
-      main.manager.registerProvider({
-        id: "document",
-        name: "Document compiler",
-        supports: (filePath) => filePath.endsWith(".txt"),
-        prepare: ({ filePath }) => ({
-          cmd: "node",
-          args: ["-e", "process.stdout.write(process.argv[1])", path.basename(filePath)],
-        }),
-        ...options,
+    const lease = main.manager.registerProvider({
+      id: "document",
+      name: "Document compiler",
+      supports: (filePath) => filePath.endsWith(".txt"),
+      prepare: ({ filePath }) => ({
+        cmd: "node",
+        args: ["-e", "process.stdout.write(process.argv[1])", path.basename(filePath)],
       }),
-    );
+      ...options,
+    });
+    subscriptions.add(lease);
+    return lease;
   }
+
+  it("uses asynchronous resolution for the picker and keeps the public resolver synchronous", async (t) => {
+    const root = path.join(roots[1], "current.txt");
+    const file = path.join(roots[0], "current.txt");
+    const resolve = t.mock.fn(() => root);
+    const resolveAsync = t.mock.fn(async () => root);
+    registerDocumentProvider({ resolve, resolveAsync });
+    await main.selectTask();
+    const [target] = main.selectListHost.getModel().getItems();
+    assert.equal(target.canonicalPath, root);
+    assert.equal(target.filePath, file);
+    assert.equal(target.id, main.manager.key("document", root));
+    assert.equal(resolve.mock.callCount(), 0);
+    const [source, signal] = resolveAsync.mock.calls.at(-1).arguments;
+    assert.equal(source, file);
+    assert.equal(signal.aborted, false);
+    assert.equal(main.manager.resolve("document", file), root);
+    assert.equal(resolve.mock.callCount(), 1);
+    t.mock.method(main, "context", () => ({
+      filePath: root,
+      buildTarget: { providerId: "document", filePath: root },
+    }));
+    resolveAsync.mock.resetCalls();
+    await main.refreshTargets({ reloadConfig: false });
+    assert.equal(main.targets[0].resolved, true);
+    assert.equal(resolveAsync.mock.callCount(), 0);
+    assert.equal(resolve.mock.callCount(), 1);
+  });
+
+  it("keeps the previous picker rows inert and stops waiting for obsolete document resolutions", async (t) => {
+    const deferred = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    const notify = t.mock.method(lumine.notifications, "addError", () => {});
+    const run = t.mock.method(main.manager, "run", () => null);
+    const buffer = lumine.workspace.getActiveTextEditor().getBuffer();
+    registerDocumentProvider({
+      resolveAsync: async (source, signal) => {
+        if (source.endsWith("slow.txt")) {
+          started.resolve(signal);
+          return deferred.promise;
+        }
+        return source;
+      },
+    });
+    await main.selectTask();
+    const picker = main.selectListHost.getModel();
+    const old = picker.getSelectedItem();
+    const publish = t.mock.method(picker, "setItems");
+    buffer.setPath(path.join(roots[0], "slow.txt"));
+    const pending = main.refreshTask;
+    const signal = await started.promise;
+    assert.equal(picker.getSelectedItem(), old);
+    assert.equal(
+      picker.getAvailableActions().find((a) => a.command === "tasks:choose-task").enabled,
+      false,
+    );
+    assert.equal(await main.runTarget(old), null);
+    assert.equal(run.mock.callCount(), 0);
+    const filePath = path.join(roots[1], "renamed.txt");
+    buffer.setPath(filePath);
+    await Promise.all([pending, main.refreshTask]);
+    assert.equal(signal.aborted, true);
+    deferred.reject(new Error("obsolete"));
+    await new Promise(setImmediate);
+    assert.equal(notify.mock.callCount(), 0);
+    assert.equal(publish.mock.callCount(), 1);
+    assert.equal(picker.getSelectedItem().filePath, filePath);
+  });
+
+  it("does not pass a retired provider's task to its replacement under the same ID", async (t) => {
+    const run = t.mock.method(main.manager, "run", () => null);
+    const deferred = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    let hold = false;
+    const lease = registerDocumentProvider({
+      resolveAsync: async (source, signal) => {
+        if (!hold) return source;
+        started.resolve(signal);
+        return deferred.promise;
+      },
+    });
+    await main.refreshTask;
+    const [old] = main.targets;
+    hold = true;
+    const pending = main.refreshTargets({ reloadConfig: false });
+    const signal = await started.promise;
+    lease.dispose();
+    registerDocumentProvider({ resolveAsync: async (source) => source });
+    await Promise.all([pending, main.refreshTask]);
+    assert.equal(signal.aborted, true);
+    deferred.resolve(path.join(roots[1], "wrong.txt"));
+    await new Promise(setImmediate);
+    assert.equal(main.targets[0].id, old.id);
+    assert.notEqual(main.targets[0], old);
+    assert.equal(await main.runTarget(old), null);
+    assert.equal(run.mock.callCount(), 0);
+    await main.runTarget(main.targets[0]);
+    assert.equal(run.mock.callCount(), 1);
+  });
+
+  it("keeps other providers available on a missing or failed asynchronous resolution", async (t) => {
+    const notify = t.mock.method(lumine.notifications, "addError", () => {});
+    const resolve = t.mock.fn();
+    registerDocumentProvider({ id: "unavailable", resolve, resolveAsync: async () => null });
+    registerDocumentProvider({
+      id: "broken",
+      resolve,
+      resolveAsync: async () => {
+        throw new Error("offline");
+      },
+    });
+    registerDocumentProvider();
+    await main.refreshTask;
+    assert.equal(resolve.mock.callCount(), 0);
+    assert.equal(notify.mock.callCount(), 1);
+    assert.deepEqual(
+      main.targets.map((target) => target.providerId),
+      ["document"],
+    );
+  });
+
+  it("disables rerun during resolution and restores it without republishing unchanged rows", async (t) => {
+    const deferred = Promise.withResolvers();
+    let hold = false;
+    registerDocumentProvider({
+      resolveAsync: async (source) => {
+        if (hold) await deferred.promise;
+        return source;
+      },
+      prepare: () => null,
+    });
+    await main.refreshTask;
+    const [target] = main.targets;
+    const job = main.manager.run({ providerId: target.providerId, filePath: target.filePath });
+    await job.completion;
+    const panel = main.ensurePanel();
+    panel.selectJob(job);
+    assert.equal(panel.rerunButton.disabled, false);
+    const publish = t.mock.method(main.manager, "setTargets");
+    hold = true;
+    const pending = main.refreshTargets({ reloadConfig: false });
+    assert.equal(panel.rerunButton.disabled, true);
+    deferred.resolve();
+    await pending;
+    assert.equal(panel.rerunButton.disabled, false);
+    assert.equal(publish.mock.callCount(), 0);
+  });
+
+  it("does not await an unresponsive provider on teardown", async () => {
+    const entered = Promise.withResolvers();
+    const deferred = Promise.withResolvers();
+    registerDocumentProvider({
+      resolveAsync: (_source, signal) => {
+        entered.resolve(signal);
+        return deferred.promise;
+      },
+    });
+    const signal = await entered.promise;
+    const pending = main.refreshTask;
+    await lumine.packages.deactivatePackage("tasks");
+    assert.equal(signal.aborted, true);
+    assert.deepEqual(await pending, []);
+    deferred.resolve("late");
+    await new Promise(setImmediate);
+    assert.deepEqual(main.targets, []);
+  });
 
   for (const binding of ["verified view", "shared artifact index"]) {
     it(`uses the ${binding} for an artifact alias with its source editor closed`, async (t) => {

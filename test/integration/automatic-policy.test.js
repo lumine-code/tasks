@@ -106,9 +106,34 @@ describe("Shared document build policy for the None grammar", () => {
       assert.equal(scan.mock.callCount(), 0);
       const resolve = t.mock.method(manager.providers.get("policy").provider, "resolve");
       assert.equal(manager.automaticAllowed("policy", rootPath), true);
+      assert.deepEqual(globalThis.callArgs(resolve), [[rootPath]]);
+      lumine.config.set("core.customFileTypes", {
+        [lumine.grammars.nullGrammar.scopeName]: ["buildpolicy"],
+      });
+      editor.setGrammar(grammar);
+      resolve.mock.resetCalls();
+      assert.equal(manager.automaticAllowed("policy", rootPath), true);
       assert.equal(globalThis.callArgs(resolve).filter(([file]) => file === childPath).length, 1);
     } finally {
       split.destroy();
+    }
+  });
+
+  it("checks a later None child even when an explicit grammar overrides the root association", async () => {
+    const root = await lumine.workspace.open(rootPath);
+    try {
+      lumine.config.set("core.customFileTypes", {
+        [lumine.grammars.nullGrammar.scopeName]: ["buildpolicy"],
+      });
+      editor.setGrammar(grammar);
+      root.setGrammar(lumine.grammars.nullGrammar);
+      assert.equal(manager.automaticAllowed("policy", rootPath), false);
+      root.setGrammar(grammar);
+      assert.equal(manager.automaticAllowed("policy", rootPath), true);
+      editor.setGrammar(lumine.grammars.nullGrammar);
+      assert.equal(manager.automaticAllowed("policy", rootPath), false);
+    } finally {
+      root.destroy();
     }
   });
 

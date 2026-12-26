@@ -492,6 +492,8 @@ describe("Tasks workspace integration", () => {
     const run = t.mock.method(main.manager, "run", () => {});
     lumine.config.set("tasks.saveOnBuild", true);
     const pending = main.runTarget(main.targets[0], { editor });
+    // A watcher event may still be reconciling the configuration we wrote.
+    await globalThis.conditionPromise(() => save.mock.callCount() > 0);
     assert.equal(save.mock.callCount(), 1);
     const previous = editor.getPath();
     editor.getBuffer().setPath(path.join(directory, "renamed.txt"));

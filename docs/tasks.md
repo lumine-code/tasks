@@ -92,6 +92,7 @@ interface TaskProvider {
   name: string;
   supports(filePath: string): boolean;
   resolve?(filePath: string): string;
+  resolveAsync?(filePath: string, signal: AbortSignal): Promise<string | null>;
   describeExecution?(
     request: { filePath: string; reason: string; parameters?: unknown },
     signal: AbortSignal,
@@ -226,6 +227,8 @@ interface Job {
 ```
 
 Provider `id`, `name`, `supports` and `prepare` are required. IDs are unique within a task manager. `supports`, `resolve` and `getDiagnosticPaths` are synchronous; `resolve` maps an included document to its canonical root. `getDiagnosticPaths` lists additional inputs used only to validate diagnostics. Automatic compilation observes only the canonical source; providers cannot add dependency or output paths to its triggers. Providers retain language settings, compiler discovery, argument construction, log parsing and artifact identification. Plans may carry provider-specific data for `collectResult`.
+
+Providers that need I/O to find the root can also implement `resolveAsync(filePath, signal)`. Tasks prefers this method while refreshing document choices. It receives an absolute path and should return the same canonical root as `resolve` or `null` to omit the choice from that refresh. Tasks cancels superseded requests, ignores late results and skips both resolvers for an already verified artifact source. A failed asynchronous lookup leaves other providers available. Keep `resolve` for direct requests, observation and the synchronous service API.
 
 `cmd` is required in each plan. Arguments default to an empty array, the working directory defaults to the source directory, environment values extend the editor's environment and `shell` defaults to `false`. Relative artifact paths resolve against the working directory; omitted `sourcePath` becomes the canonical source path. Common artifact kinds include `pdf`, `png` and `svg`. Diagnostic positions are zero-based and use the linter's shared message shape.
 
