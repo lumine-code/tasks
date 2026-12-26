@@ -121,7 +121,7 @@ describe("Tasks lifecycle notifications", () => {
     assert.equal(run(), job);
     assert.equal(notices.addInfo.mock.callCount(), 1);
     await tick();
-    assert.ok(children.length === 0);
+    assert.equal(children.length, 0);
     assert.equal(notices.addSuccess.mock.callCount(), 0);
 
     release(plan());
@@ -155,7 +155,7 @@ describe("Tasks lifecycle notifications", () => {
     const job = run();
     await job.completion;
     assert.equal(job.state, "failed");
-    assert.ok(children.length === 0);
+    assert.equal(children.length, 0);
     assert.equal(notices.addInfo.mock.callCount(), 1);
     assert.equal(notices.addError.mock.callCount(), 1);
     const [message, options] = notices.addError.mock.calls.at(-1).arguments;
@@ -240,7 +240,7 @@ describe("Tasks lifecycle notifications", () => {
     release(plan());
     await tick();
     assert.equal(job.state, "cancelled");
-    assert.ok(children.length === 0);
+    assert.equal(children.length, 0);
     assert.equal(notices.addInfo.mock.callCount(), 1);
     assert.equal(notices.addWarning.mock.callCount(), 1);
     assert.equal(notices.addWarning.mock.calls.at(-1).arguments[0], "Task cancelled: Fixture");
@@ -444,7 +444,7 @@ describe("Tasks lifecycle notifications", () => {
     const failed = await complete(7);
     assert.equal(notices.addError.mock.callCount(), 1);
     assert.deepEqual(main.manager.getJobs(), [failed]);
-    assert.ok(main.unseenJobs.size === 0);
+    assert.equal(main.unseenJobs.size, 0);
     assert.equal(main.statusElement.dataset.state, "idle");
     assert.equal(main.statusNewIndicator.hidden, true);
     assert.equal(main.panel, null);
@@ -549,7 +549,7 @@ describe("Tasks lifecycle notifications", () => {
     const job = run();
     await job.completion;
     assert.equal(job.state, "cancelled");
-    assert.ok(children.length === 0);
+    assert.equal(children.length, 0);
     assert.equal(notices.addInfo.mock.callCount(), 1);
     assert.equal(notices.addWarning.mock.callCount(), 1);
     assert.equal(notices.addSuccess.mock.callCount(), 0);
@@ -567,7 +567,7 @@ describe("Tasks lifecycle notifications", () => {
     await job.completion;
     await tick();
     assert.notEqual(main.manager, previous);
-    assert.ok(children.length === 0);
+    assert.equal(children.length, 0);
     assert.equal(notices.addInfo.mock.callCount(), 1);
     assert.equal(notices.addWarning.mock.callCount(), 0);
     assert.equal(notices.addError.mock.callCount(), 0);

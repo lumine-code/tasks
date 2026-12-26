@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const path = require("node:path");
 const childProcess = require("node:child_process");
 const { EventEmitter } = require("node:events");
@@ -301,10 +300,7 @@ describe("Shared build tasks", () => {
     );
     assert.equal(manager.getArtifactTarget(null), null);
     assert.equal(manager.getArtifactTarget(" "), null);
-    assert.deepEqual(
-      changed.mock.calls.map((call) => call.arguments),
-      [[{ artifactPath, target }]],
-    );
+    assert.deepEqual(globalThis.callArgs(changed), [[{ artifactPath, target }]]);
     assert.equal(invalidate.mock.callCount(), 1);
     assert.equal(provider.resolve.mock.callCount(), 0);
     assert.equal(provider.supports.mock.callCount(), 0);
@@ -335,8 +331,8 @@ describe("Shared build tasks", () => {
     assert.equal(other.filePath, second);
     assert.equal(spawn.mock.callCount(), 2);
     assert.deepEqual(
-      spawn.mock.calls
-        .map((call) => call.arguments)
+      globalThis
+        .callArgs(spawn)
         .map((args) => args[1])
         .sort(),
       [[source], [second]].sort(),
@@ -580,19 +576,10 @@ describe("Shared build tasks", () => {
         const sweep = new EventEmitter();
         spawn.mock.mockImplementation(() => sweep);
         job.stop();
-        assert.ok(
-          ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
-            spawn.mock.calls,
-            [
-              "taskkill",
-              ["/PID", "4321", "/T", "/F"],
-              {
-                windowsHide: true,
-                stdio: "ignore",
-              },
-            ],
-          ),
-        );
+        globalThis.assertCalledWith(spawn, "taskkill", ["/PID", "4321", "/T", "/F"], {
+          windowsHide: true,
+          stdio: "ignore",
+        });
 
         if (rootClosesFirst) child.emit("close", 1, null);
         else sweep.emit("close", 0, null);
@@ -653,22 +640,13 @@ describe("Shared build tasks", () => {
       assert.equal(child.stdout.destroyed, true);
       assert.equal(child.stderr.destroyed, true);
       assert.ok(job.terminationError?.message.includes("taskkill 128"));
-      assert.deepEqual(
-        release.mock.calls.map((call) => call.arguments),
-        [[job.terminationError]],
-      );
+      assert.deepEqual(globalThis.callArgs(release), [[job.terminationError]]);
       assert.equal(provider.retireExecution.mock.callCount(), 0);
 
       child.emit("close", null, "SIGKILL");
       await tick();
-      assert.deepEqual(
-        finished.mock.calls.map((call) => call.arguments),
-        [[job]],
-      );
-      assert.deepEqual(
-        release.mock.calls.map((call) => call.arguments),
-        [[job.terminationError]],
-      );
+      assert.deepEqual(globalThis.callArgs(finished), [[job]]);
+      assert.deepEqual(globalThis.callArgs(release), [[job.terminationError]]);
     });
 
     for (const timing of ["synchronous", "asynchronous"]) {
@@ -693,10 +671,7 @@ describe("Shared build tasks", () => {
         }
 
         assert.equal((await job.completion).state, "cancelled");
-        assert.deepEqual(
-          child.kill.mock.calls.map((call) => call.arguments),
-          [["SIGKILL"]],
-        );
+        assert.deepEqual(globalThis.callArgs(child.kill), [["SIGKILL"]]);
         assert.ok(job.terminationError?.message.includes(error.message));
       });
     }

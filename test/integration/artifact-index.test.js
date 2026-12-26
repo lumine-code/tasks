@@ -74,13 +74,10 @@ describe("Task artifact activity", () => {
     const first = await observe();
     const second = await observe();
     assert.deepEqual(changes, [false, false]);
-    assert.deepEqual(
-      lumine.fileWatchClient.watchFile.mock.calls.map((call) => call.arguments),
-      [[index.filePath]],
-    );
+    assert.deepEqual(globalThis.callArgs(lumine.fileWatchClient.watchFile), [[index.filePath]]);
     assert.equal(reads.mock.callCount(), 2);
     assert.deepEqual(
-      schedule.mock.calls.map((call) => call.arguments).map(([delay = 0]) => delay),
+      globalThis.callArgs(schedule).map(([delay = 0]) => delay),
       [0, 0],
     );
     first.dispose();
@@ -98,10 +95,9 @@ describe("Task artifact activity", () => {
     const error = new Error("Unsubscribe failed");
     release.reject(error);
     await index.closed;
-    assert.deepEqual(
-      report.mock.calls.map((call) => call.arguments),
-      [["Unable to release the task artifact watch", error]],
-    );
+    assert.deepEqual(globalThis.callArgs(report), [
+      ["Unable to release the task artifact watch", error],
+    ]);
   });
 
   it("checks a foreign writer for crashes and stops when only a source mapping remains", async (t) => {

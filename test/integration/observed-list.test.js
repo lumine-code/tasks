@@ -132,7 +132,7 @@ describe("Tasks observed document list", () => {
     assert.equal(list.selectList.getSelectedItem().filePath, last.filePath);
     await list.selectList.runAction("tasks:unobserve-selected-file");
     await list.selectList.runAction("tasks:unobserve-selected-file");
-    assert.ok(list.selectList.getItemCount() === 0);
+    assert.equal(list.selectList.getItemCount(), 0);
     assert.equal(list.selectListHost.isVisible(), true);
   });
 
@@ -180,8 +180,8 @@ describe("Tasks observed document list", () => {
     await list.selectList.runAction("tasks:clear-observed");
     await list.pendingUpdate;
 
-    assert.ok(entries.length === 0);
-    assert.ok(list.selectList.getItemCount() === 0);
+    assert.equal(entries.length, 0);
+    assert.equal(list.selectList.getItemCount(), 0);
     assert.equal(list.selectListHost.isVisible(), true);
     assert.ok(
       !list.selectList
@@ -265,16 +265,13 @@ describe("Tasks observed document list", () => {
     const notify = t.mock.method(lumine.notifications, "addError", () => {});
     events.emit("observed", { enabled: true });
     await assert.doesNotReject(list.pendingUpdate);
-    assert.deepEqual(
-      notify.mock.calls.map((call) => call.arguments),
+    assert.deepEqual(globalThis.callArgs(notify), [
       [
-        [
-          "Unable to refresh observed documents.",
-          {
-            detail: failure.message,
-          },
-        ],
+        "Unable to refresh observed documents.",
+        {
+          detail: failure.message,
+        },
       ],
-    );
+    ]);
   });
 });

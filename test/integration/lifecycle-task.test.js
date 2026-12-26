@@ -101,7 +101,7 @@ describe("Tasks task generation and shutdown", () => {
     await tick();
     assert.equal(attempted, null);
     assert.deepEqual(manager.getJobs(), []);
-    assert.ok(manager.providers.size === 0);
+    assert.equal(manager.providers.size, 0);
     assert.equal(job.state, "cancelled");
     assert.equal(spawn.mock.callCount(), 0);
     replacement.dispose();
@@ -260,10 +260,7 @@ describe("Tasks task generation and shutdown", () => {
         retirement,
         (error) => error instanceof Error && /taskkill 128/.test(error.message),
       );
-      assert.deepEqual(
-        release.mock.calls.map((call) => call.arguments),
-        [[job.terminationError]],
-      );
+      assert.deepEqual(globalThis.callArgs(release), [[job.terminationError]]);
       assert.equal(provider.retireExecution.mock.callCount(), 0);
       unload.abort();
       const retry = new AbortController();

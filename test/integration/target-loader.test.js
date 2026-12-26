@@ -314,7 +314,7 @@ describe("tasks configuration loader", () => {
     const read = t.mock.method(fsPromises, "readFile");
     assert.deepEqual(await loadConfigTargets(directory), []);
     assert.equal(
-      read.mock.calls.map((call) => call.arguments).some(([candidate]) => candidate === config),
+      globalThis.callArgs(read).some(([candidate]) => candidate === config),
       false,
     );
   });
@@ -386,8 +386,8 @@ describe("tasks configuration loader", () => {
       )(reason),
     );
     assert.deepEqual(
-      reading.mock.calls
-        .map((call) => call.arguments)
+      globalThis
+        .callArgs(reading)
         .map(([filePath]) => filePath)
         .filter((filePath) => isConfigPath(filePath)),
       [first],

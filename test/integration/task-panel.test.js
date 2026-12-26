@@ -107,7 +107,7 @@ describe("Tasks execution history and details", () => {
     const definition = target("Compile");
     target("Never run");
     openPanel();
-    assert.ok(panel.list.children.length === 0);
+    assert.equal(panel.list.children.length, 0);
     assert.equal(panel.listEmpty.hidden, false);
     assert.equal(panel.element.classList.contains("tab-content-separated"), true);
     assert.equal(
@@ -280,10 +280,7 @@ describe("Tasks execution history and details", () => {
     assert.equal(row.source.querySelector("a"), row.sourceLink);
     assert.equal(row.sourceLink.getAttribute("aria-label"), job.filePath);
     row.sourceLink.click();
-    assert.deepEqual(
-      open.mock.calls.map((call) => call.arguments),
-      [[job.filePath, { searchAllPanes: true }]],
-    );
+    assert.deepEqual(globalThis.callArgs(open), [[job.filePath, { searchAllPanes: true }]]);
     assert.equal(panel.mode, "list");
     assert.equal(panel.getSelectedJob(), null);
     assert.equal(actions.runTarget.mock.callCount(), 0);
@@ -340,10 +337,7 @@ describe("Tasks execution history and details", () => {
     assert.equal(lumine.commands.canDispatch(row.sourceLink, "core:confirm"), false);
     await lumine.commands.dispatch(row.sourceLink, "core:confirm");
     row.sourceLink.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    assert.deepEqual(
-      open.mock.calls.map((call) => call.arguments),
-      [[job.filePath, { searchAllPanes: true }]],
-    );
+    assert.deepEqual(globalThis.callArgs(open), [[job.filePath, { searchAllPanes: true }]]);
     assert.equal(panel.mode, "list");
     assert.equal(panel.getSelectedJob(), null);
   });
@@ -453,10 +447,7 @@ describe("Tasks execution history and details", () => {
     panel.listMuteButton.click();
     panel.selectJob(job);
     panel.muteButton.click();
-    assert.deepEqual(
-      dispatch.mock.calls.map((call) => call.arguments),
-      [["tasks:toggle-mute"], ["tasks:toggle-mute"]],
-    );
+    assert.deepEqual(globalThis.callArgs(dispatch), [["tasks:toggle-mute"], ["tasks:toggle-mute"]]);
     assert.equal(panel.muted, false);
     assert.equal(setConfig.mock.callCount(), 0);
     assert.equal(actions.runTarget.mock.callCount(), 0);
@@ -509,7 +500,7 @@ describe("Tasks execution history and details", () => {
     panel.backButton.click();
     assert.equal(panel.mode, "list");
     assert.equal(panel.statusFilters.get("passed").checked, false);
-    assert.ok(panel.list.children.length === 0);
+    assert.equal(panel.list.children.length, 0);
     assert.equal(panel.listEmptyTitle.textContent, "No matching build executions");
     assert.equal(panel.clearListButton.disabled, false);
     panel.statusFilters.get("passed").click();
@@ -542,7 +533,7 @@ describe("Tasks execution history and details", () => {
     assert.equal(lumine.commands.canDispatch(panel.element, "tasks:clear-list"), true);
     panel.clearListButton.click();
     assert.deepEqual(
-      manager.removeLog.mock.calls.map((call) => call.arguments).map(([id]) => id),
+      globalThis.callArgs(manager.removeLog).map(([id]) => id),
       complete.map((job) => job.id),
     );
     assert.deepEqual(manager.getJobs(), active);
@@ -561,7 +552,7 @@ describe("Tasks execution history and details", () => {
     addJob(t, target("Compile"), "failed");
     openPanel();
     panel.clearListButton.click();
-    assert.ok(panel.list.children.length === 0);
+    assert.equal(panel.list.children.length, 0);
     assert.equal(panel.listEmpty.hidden, false);
     assert.equal(panel.listEmptyTitle.textContent, "No build executions");
     assert.equal(panel.clearListButton.disabled, true);
@@ -606,10 +597,7 @@ describe("Tasks execution history and details", () => {
     panel.copyButton.click();
     assert.equal(first.stop.mock.callCount(), 1);
     assert.equal(second.stop.mock.callCount(), 0);
-    assert.deepEqual(
-      copy.mock.calls.map((call) => call.arguments),
-      [[first.log.getText()]],
-    );
+    assert.deepEqual(globalThis.callArgs(copy), [[first.log.getText()]]);
     panel.toggleLogButton.click();
     assert.equal(first.log.getText(), "First output\n");
     assert.equal(second.log.getText(), "Second output\n");
@@ -624,10 +612,7 @@ describe("Tasks execution history and details", () => {
     assert.equal(panel.output.hidden, true);
     copy.mock.resetCalls();
     panel.copyButton.click();
-    assert.deepEqual(
-      copy.mock.calls.map((call) => call.arguments),
-      [["First output\nmore output\n"]],
-    );
+    assert.deepEqual(globalThis.callArgs(copy), [["First output\nmore output\n"]]);
     panel.toggleLogButton.click();
     assert.equal(panel.output.hidden, false);
     assert.equal(panel.output.textContent, "First output\nmore output\n");
@@ -727,7 +712,7 @@ describe("Tasks execution history and details", () => {
       panel.selectJob(job);
       assert.equal(panel.output.textContent, expected);
       job.log.clear();
-      assert.ok(panel.output.childElementCount === 0);
+      assert.equal(panel.output.childElementCount, 0);
       expected = "";
       append("new", "stdout");
     } finally {
@@ -789,10 +774,7 @@ describe("Tasks execution history and details", () => {
     assert.equal(actions.runTarget.mock.callCount(), 0);
     const copy = t.mock.method(lumine.clipboard, "write", () => {});
     await lumine.commands.dispatch(row.source, "tasks:copy-log");
-    assert.deepEqual(
-      copy.mock.calls.map((call) => call.arguments),
-      [["first output\n"]],
-    );
+    assert.deepEqual(globalThis.callArgs(copy), [["first output\n"]]);
     assert.equal(first.log.getText(), "first output\n");
     assert.equal(second.log.getText(), "second output\n");
     assert.equal(lumine.commands.canDispatch(row.source, "tasks:copy-log"), true);
@@ -815,10 +797,7 @@ describe("Tasks execution history and details", () => {
     targets[0] = current;
     events.emit("targets");
     await lumine.commands.dispatch(row.name, "tasks:rerun-task");
-    assert.deepEqual(
-      actions.runTarget.mock.calls.map((call) => call.arguments),
-      [[current]],
-    );
+    assert.deepEqual(globalThis.callArgs(actions.runTarget), [[current]]);
     assert.equal(panel.mode, "list");
     assert.equal(panel.getSelectedJob(), null);
     assert.equal(panel.list.children.length, 3);
@@ -860,10 +839,7 @@ describe("Tasks execution history and details", () => {
     assert.equal(lumine.commands.canDispatch(row.source, "tasks:stop-task"), false);
     assert.equal(lumine.commands.canDispatch(row.source, "tasks:remove-log"), true);
     await lumine.commands.dispatch(row.source, "tasks:remove-log");
-    assert.deepEqual(
-      manager.removeLog.mock.calls.map((call) => call.arguments),
-      [[first.id]],
-    );
+    assert.deepEqual(globalThis.callArgs(manager.removeLog), [[first.id]]);
     assert.deepEqual(rowIds(), [second.id]);
     assert.equal(panel.mode, "list");
     panel.selectJob(second);
@@ -909,10 +885,7 @@ describe("Tasks execution history and details", () => {
     assert.equal(down.defaultPrevented, true);
     row.sourceLink.dispatchEvent(new MouseEvent("mouseup", { button: 1, bubbles: true }));
     row.element.dispatchEvent(new MouseEvent("click", { button: 1, bubbles: true }));
-    assert.deepEqual(
-      manager.removeLog.mock.calls.map((call) => call.arguments),
-      [[first.id]],
-    );
+    assert.deepEqual(globalThis.callArgs(manager.removeLog), [[first.id]]);
     assert.deepEqual(rowIds(), [second.id]);
     assert.equal(panel.mode, "list");
     assert.equal(actions.runTarget.mock.callCount(), 0);
@@ -958,10 +931,7 @@ describe("Tasks execution history and details", () => {
     openPanel();
     panel.selectJob(first);
     panel.removeButton.click();
-    assert.deepEqual(
-      manager.removeLog.mock.calls.map((call) => call.arguments),
-      [[first.id]],
-    );
+    assert.deepEqual(globalThis.callArgs(manager.removeLog), [[first.id]]);
     assert.equal(panel.mode, "list");
     assert.equal(panel.element.classList.contains("tab-content-separated"), true);
     assert.deepEqual(rowIds(), [second.id]);
@@ -986,10 +956,7 @@ describe("Tasks execution history and details", () => {
     assert.equal(panel.rerunButton.disabled, false);
     assert.equal(tooltipTitle(panel.rerunButton), "Run Inspect again");
     const rerun = await panel.rerunTask();
-    assert.deepEqual(
-      actions.runTarget.mock.calls.map((call) => call.arguments),
-      [[definition]],
-    );
+    assert.deepEqual(globalThis.callArgs(actions.runTarget), [[definition]]);
     assert.equal(panel.getSelectedJob(), rerun);
     assert.ok(targets.includes(other));
   });
@@ -1085,10 +1052,7 @@ describe("Tasks execution history and details", () => {
     assert.equal(button.classList.contains("btn"), true);
     assert.equal(tooltipTitle(button), "Open this result's PDF.");
     button.click();
-    assert.deepEqual(
-      manager.runAction.mock.calls.map((call) => call.arguments),
-      [[first, "open-pdf"]],
-    );
+    assert.deepEqual(globalThis.callArgs(manager.runAction), [[first, "open-pdf"]]);
     await Promise.resolve();
     panel.selectJob(second);
     assert.equal(panel.providerActions.textContent, "Open Report");
@@ -1096,7 +1060,7 @@ describe("Tasks execution history and details", () => {
     button.click();
     assert.equal(manager.runAction.mock.callCount(), 1);
     panel.showList();
-    assert.ok(panel.providerActions.childElementCount === 0);
+    assert.equal(panel.providerActions.childElementCount, 0);
     assert.equal(panel.providerActions.hidden, true);
   });
 
@@ -1115,7 +1079,7 @@ describe("Tasks execution history and details", () => {
     job.actions = [];
     events.emit("providers");
     assert.equal(panel.providerActions.hidden, true);
-    assert.ok(panel.providerActions.childElementCount === 0);
+    assert.equal(panel.providerActions.childElementCount, 0);
     assert.deepEqual(lumine.tooltips.findTooltips(button), []);
   });
 });

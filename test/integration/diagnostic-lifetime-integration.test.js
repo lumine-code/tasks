@@ -161,11 +161,11 @@ describe("Compiler diagnostic lifetime through the linter service", () => {
     assert.deepEqual(linter.provideMcpTools()[0].execute({ filePath: source }).messages, []);
     assert.equal(linter.provideContextHelp().getHelp(editor, [0, 1]), null);
     const state = editor.getBuffer().linterUI;
-    assert.ok(state.markerMap.size === 0);
+    assert.equal(state.markerMap.size, 0);
     for (const layer of [...Object.values(state.severityLayers), ...Object.values(state.tagLayers)])
-      assert.ok(layer.getMarkerCount() === 0);
-    assert.ok(painted(editor) === 0);
-    assert.ok(painted(split) === 0);
+      assert.equal(layer.getMarkerCount(), 0);
+    assert.equal(painted(editor), 0);
+    assert.equal(painted(split), 0);
     assert.deepEqual(overview.props.getItems(overview) ?? [], []);
   }
 
@@ -257,8 +257,8 @@ describe("Compiler diagnostic lifetime through the linter service", () => {
       assert.deepEqual(hub.getMessages(), []);
       assert.deepEqual(panelMessages, []);
       assert.deepEqual(linter.provideMcpTools()[0].execute({ filePath: source }).messages, []);
-      assert.ok(editor.getBuffer().linterUI.markerMap.size === 0);
-      assert.ok(painted(editor) === 0);
+      assert.equal(editor.getBuffer().linterUI.markerMap.size, 0);
+      assert.equal(painted(editor), 0);
       assert.equal(children.length, 1);
     },
   );

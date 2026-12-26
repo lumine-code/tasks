@@ -172,9 +172,6 @@ describe("Task source snapshots", () => {
     await snapshots.add([source]);
     assert.equal(await snapshots.verify(), false);
     assert.equal(invalidated.mock.callCount(), 1);
-    assert.deepEqual(
-      errors.mock.calls.map((call) => call.arguments),
-      [[failure]],
-    );
+    assert.deepEqual(globalThis.callArgs(errors), [[failure]]);
   });
 });

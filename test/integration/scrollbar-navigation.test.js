@@ -131,10 +131,7 @@ describe("Tasks scrollbar navigation", () => {
     await key("Down");
     assert.equal(document.activeElement, rows[0]);
     assert.equal(panel.list.scrollTop, top);
-    assert.deepEqual(
-      reveal.mock.calls.map((call) => call.arguments),
-      [[panel.list]],
-    );
+    assert.deepEqual(globalThis.callArgs(reveal), [[panel.list]]);
     await expectActivity(controllers[0]);
 
     controllers[0].activity.clear();
@@ -142,10 +139,7 @@ describe("Tasks scrollbar navigation", () => {
     await key("Up");
     assert.equal(document.activeElement, rows[0]);
     assert.equal(panel.list.scrollTop, top);
-    assert.deepEqual(
-      reveal.mock.calls.map((call) => call.arguments),
-      [[panel.list]],
-    );
+    assert.deepEqual(globalThis.callArgs(reveal), [[panel.list]]);
     await expectActivity(controllers[0]);
 
     await key("Down");
@@ -154,10 +148,7 @@ describe("Tasks scrollbar navigation", () => {
     await key("Enter");
     assert.equal(panel.mode, "details");
     assert.equal(panel.selectedJob.id, rows[1].dataset.jobId);
-    assert.deepEqual(
-      reveal.mock.calls.map((call) => call.arguments),
-      [[panel.output]],
-    );
+    assert.deepEqual(globalThis.callArgs(reveal), [[panel.output]]);
     await expectActivity(controllers[1]);
   });
 
@@ -195,10 +186,7 @@ describe("Tasks scrollbar navigation", () => {
       if (direction < 0) assert.ok(moved < start);
       else assert.ok(moved > start);
       if (unit === "edge") assert.equal(moved, direction < 0 ? 0 : maximum);
-      assert.deepEqual(
-        reveal.mock.calls.map((call) => call.arguments),
-        [[panel.output]],
-      );
+      assert.deepEqual(globalThis.callArgs(reveal), [[panel.output]]);
       await expectActivity(controllers[1]);
 
       const boundary = direction < 0 ? 0 : maximum;
@@ -208,10 +196,7 @@ describe("Tasks scrollbar navigation", () => {
       await key(keyCode, modifiers);
 
       assert.equal(panel.output.scrollTop, boundary);
-      assert.deepEqual(
-        reveal.mock.calls.map((call) => call.arguments),
-        [[panel.output]],
-      );
+      assert.deepEqual(globalThis.callArgs(reveal), [[panel.output]]);
       await expectActivity(controllers[1]);
     });
   }
@@ -234,15 +219,9 @@ describe("Tasks scrollbar navigation", () => {
     const open = t.mock.method(lumine.workspace, "open", async () => {});
     await focusForKeyboard(sourceLink);
     await key("Enter");
-    assert.deepEqual(
-      open.mock.calls.map((call) => call.arguments),
-      [[selected.filePath, { searchAllPanes: true }]],
-    );
+    assert.deepEqual(globalThis.callArgs(open), [[selected.filePath, { searchAllPanes: true }]]);
     assert.equal(panel.mode, "list");
-    assert.deepEqual(
-      reveal.mock.calls.map((call) => call.arguments),
-      [[panel.list]],
-    );
+    assert.deepEqual(globalThis.callArgs(reveal), [[panel.list]]);
   });
 
   it("leaves log text selection, native copy and details inputs outside navigation activity", async (t) => {
@@ -293,10 +272,7 @@ describe("Tasks scrollbar navigation", () => {
     const deadline = controller.activity.deadline;
     panel.model.append("Another streamed output\n");
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    assert.deepEqual(
-      reveal.mock.calls.map((call) => call.arguments),
-      [[panel.output]],
-    );
+    assert.deepEqual(globalThis.callArgs(reveal), [[panel.output]]);
     assert.equal(controller.activity.deadline, deadline);
   });
 
@@ -308,10 +284,7 @@ describe("Tasks scrollbar navigation", () => {
       await lumine.commands.dispatch(row(), command);
 
       assert.equal(panel.mode, "details");
-      assert.deepEqual(
-        reveal.mock.calls.map((call) => call.arguments),
-        [[panel.output]],
-      );
+      assert.deepEqual(globalThis.callArgs(reveal), [[panel.output]]);
       await expectActivity(controllers[1]);
       assert.deepEqual([panel.output.scrollTop, panel.output.scrollLeft], position);
     });
@@ -330,10 +303,7 @@ describe("Tasks scrollbar navigation", () => {
       await lumine.commands.dispatch(panel.output, command);
 
       assert.equal(panel.mode, "list");
-      assert.deepEqual(
-        reveal.mock.calls.map((call) => call.arguments),
-        [[panel.list]],
-      );
+      assert.deepEqual(globalThis.callArgs(reveal), [[panel.list]]);
       await expectActivity(controllers[0]);
       assert.deepEqual([panel.list.scrollTop, panel.list.scrollLeft], position);
     });
@@ -345,10 +315,7 @@ describe("Tasks scrollbar navigation", () => {
     row().click();
 
     assert.equal(panel.mode, "details");
-    assert.deepEqual(
-      reveal.mock.calls.map((call) => call.arguments),
-      [[panel.output]],
-    );
+    assert.deepEqual(globalThis.callArgs(reveal), [[panel.output]]);
     await expectActivity(controllers[1]);
   });
 
@@ -380,10 +347,7 @@ describe("Tasks scrollbar navigation", () => {
       await window.waitForFrames(() => panel.mode === "list", {
         description: "native Back activation to return to history",
       });
-      assert.deepEqual(
-        reveal.mock.calls.map((call) => call.arguments),
-        [[panel.list]],
-      );
+      assert.deepEqual(globalThis.callArgs(reveal), [[panel.list]]);
       await expectActivity(controllers[0]);
     });
   }
@@ -410,7 +374,7 @@ describe("Tasks scrollbar navigation", () => {
   it("does not reveal for empty or invalid history confirmation", async (t) => {
     jobs = [];
     events.emit("change");
-    assert.ok(panel.list.children.length === 0);
+    assert.equal(panel.list.children.length, 0);
     const reveal = t.mock.method(lumine.scrollbars, "reveal", () => {});
 
     await lumine.commands.dispatch(panel.list, "core:confirm");
@@ -448,14 +412,8 @@ describe("Tasks scrollbar navigation", () => {
         sourceLink.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
       else sourceLink.click();
 
-      assert.deepEqual(
-        open.mock.calls.map((call) => call.arguments),
-        [[selected.filePath, { searchAllPanes: true }]],
-      );
-      assert.deepEqual(
-        reveal.mock.calls.map((call) => call.arguments),
-        [[panel.list]],
-      );
+      assert.deepEqual(globalThis.callArgs(open), [[selected.filePath, { searchAllPanes: true }]]);
+      assert.deepEqual(globalThis.callArgs(reveal), [[panel.list]]);
       await expectActivity(controllers[0]);
       assert.equal(panel.mode, "list");
       assert.equal(panel.getSelectedJob(), null);

@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -361,11 +360,11 @@ describe("Settled task source observation", () => {
     write(source, "pending disabled revision\n");
     assert.equal(manager.setObserved({ providerId: provider.id, filePath: source }, false), true);
     await pause();
-    assert.ok(children.length === 0);
+    assert.equal(children.length, 0);
     write(source, "changed while disabled\n");
     await observe();
     await pause(200);
-    assert.ok(children.length === 0);
+    assert.equal(children.length, 0);
     const job = await changedExecution();
     await finish(job);
     await pause();
@@ -485,7 +484,7 @@ describe("Settled task source observation", () => {
         assert.deepEqual(manager.getJobs(), [stopped, next]);
       } else {
         await pause();
-        assert.ok(children.length === 0);
+        assert.equal(children.length, 0);
         assert.deepEqual(manager.getJobs(), [stopped]);
       }
       assert.equal(errors.mock.callCount(), 0);
@@ -498,7 +497,7 @@ describe("Settled task source observation", () => {
     manager.dispose();
     hint();
     await pause();
-    assert.ok(children.length === 0);
+    assert.equal(children.length, 0);
     assert.equal(
       handles.every((handle) => handle.disposed),
       true,
@@ -515,7 +514,7 @@ describe("Settled task source observation", () => {
     );
     write(dependency, "changed chapter\n");
     await pause();
-    assert.ok(children.length === 0);
+    assert.equal(children.length, 0);
   });
 
   it("reports automatic request failures without losing the pending source change", async () => {
@@ -525,18 +524,10 @@ describe("Settled task source observation", () => {
     });
     write(source, "a pending source revision\n");
     await pause();
-    assert.ok(children.length === 0);
-    assert.ok(
-      ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
-        errors.mock.calls,
-        [
-          "Unable to check observed task source.",
-          {
-            detail: "Source lookup failed",
-          },
-        ],
-      ),
-    );
+    assert.equal(children.length, 0);
+    globalThis.assertCalledWith(errors, "Unable to check observed task source.", {
+      detail: "Source lookup failed",
+    });
     manager.automaticAllowed.mock.mockImplementation(() => true);
     hint();
     const job = await nextExecution();
@@ -558,7 +549,7 @@ describe("Settled task source observation", () => {
     );
     write(dependency, "changed chapter\n");
     await pause(200);
-    assert.ok(children.length === 0);
+    assert.equal(children.length, 0);
     const job = await changedExecution();
     assert.equal(
       handles.some((handle) => key(handle.path) === key(dependency)),

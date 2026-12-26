@@ -106,11 +106,7 @@ describe("Shared document build policy for the None grammar", () => {
       assert.equal(scan.mock.callCount(), 0);
       const resolve = t.mock.method(manager.providers.get("policy").provider, "resolve");
       assert.equal(manager.automaticAllowed("policy", rootPath), true);
-      assert.equal(
-        resolve.mock.calls.map((call) => call.arguments).filter(([file]) => file === childPath)
-          .length,
-        1,
-      );
+      assert.equal(globalThis.callArgs(resolve).filter(([file]) => file === childPath).length, 1);
     } finally {
       split.destroy();
     }

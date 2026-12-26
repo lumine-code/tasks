@@ -78,7 +78,7 @@ describe("Shared Tasks status control", () => {
     assert.equal(element.classList.contains("status-bar-item"), true);
     assert.notEqual(element.querySelector(".icon-tools.is-icon-only"), null);
     assert.equal(element.getAttribute("role"), "button");
-    assert.ok(element.tabIndex === 0);
+    assert.equal(element.tabIndex, 0);
     assert.equal(main.statusNewIndicator.tagName, "SUP");
     assert.equal(main.statusNewIndicator.textContent, "");
     assert.equal(main.statusObservedCount.tagName, "SUB");
@@ -196,7 +196,7 @@ describe("Shared Tasks status control", () => {
       assert.equal(event.defaultPrevented, true);
     }
     assert.equal(dispatch.mock.callCount(), 2);
-    for (const [target, command] of dispatch.mock.calls.map((call) => call.arguments)) {
+    for (const [target, command] of globalThis.callArgs(dispatch)) {
       assert.equal(target, main.statusElement);
       assert.equal(command, "tasks:toggle");
     }
@@ -583,7 +583,7 @@ describe("Shared Tasks status control", () => {
   it("keeps its icon when disabled and re-enabled without registering another tile", () => {
     const element = main.statusElement;
     lumine.config.set("tasks.statusBar", false);
-    assert.ok(tiles().length === 0);
+    assert.equal(tiles().length, 0);
     lumine.config.set("tasks.statusBar", true);
     assert.deepEqual(
       tiles().map((tile) => tile.getItem()),
@@ -600,10 +600,7 @@ describe("Shared Tasks status control", () => {
     oldElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     assert.equal(dispatch.mock.callCount(), 0);
     main.statusElement.click();
-    assert.deepEqual(
-      dispatch.mock.calls.map((call) => call.arguments),
-      [[main.statusElement, "tasks:toggle"]],
-    );
+    assert.deepEqual(globalThis.callArgs(dispatch), [[main.statusElement, "tasks:toggle"]]);
     assert.equal(tiles().length, 1);
   });
 

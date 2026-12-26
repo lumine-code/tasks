@@ -76,9 +76,9 @@ describe("Tasks consumed service ownership", () => {
     const middle = consumeStatus(b);
     const last = consumeStatus(a);
     assert.equal(tiles(a).length, 1);
-    assert.ok(tiles(b).length === 0);
+    assert.equal(tiles(b).length, 0);
     last.dispose();
-    assert.ok(tiles(a).length === 0);
+    assert.equal(tiles(a).length, 0);
     assert.equal(tiles(b).length, 1);
     middle.dispose();
     assert.equal(tiles(a).length, 1);
@@ -86,7 +86,7 @@ describe("Tasks consumed service ownership", () => {
     first.dispose();
     assert.equal(tiles(a).length, 1);
     duplicate.dispose();
-    assert.ok(tiles(a).length === 0);
+    assert.equal(tiles(a).length, 0);
   });
 
   it("retires a staged tile before a reentrant provider moves the shared element", (t) => {
@@ -100,7 +100,7 @@ describe("Tasks consumed service ownership", () => {
       return tile;
     });
     consumeStatus(a);
-    assert.ok(tiles(a).length === 0);
+    assert.equal(tiles(a).length, 0);
     assert.equal(tiles(b).length, 1);
     assert.equal(main.statusTile.getItem(), main.statusElement);
     assert.equal(main.statusElement.closest("status-bar"), b.element);
@@ -122,7 +122,7 @@ describe("Tasks consumed service ownership", () => {
     const staleBar = bar();
     leases.add(callback(staleBar));
     assert.equal(main.statusEdges.length, edges);
-    assert.ok(tiles(staleBar).length === 0);
+    assert.equal(tiles(staleBar).length, 0);
   });
 
   it("keeps active work until a shared busy payload's final lease retires", (t) => {
@@ -160,7 +160,7 @@ describe("Tasks consumed service ownership", () => {
       );
       start(manager);
       assert.equal(busy.dispose.mock.callCount(), 1);
-      assert.ok(main.busyJobs.size === 0);
+      assert.equal(main.busyJobs.size, 0);
       if (boundary === "create") assert.equal(busy.add.mock.callCount(), 0);
     });
   }
@@ -246,7 +246,7 @@ describe("Tasks consumed service ownership", () => {
     );
     assert.equal(delegate.dispose.mock.callCount(), 1);
     assert.equal(delegate.setAllMessages.mock.callCount(), 0);
-    assert.ok(main.linterEdges.length === 0);
+    assert.equal(main.linterEdges.length, 0);
   });
 
   it("publishes detached diagnostic snapshots and skips unchanged message references", (t) => {
@@ -299,7 +299,7 @@ describe("Tasks consumed service ownership", () => {
     assert.deepEqual(two.setAllMessages.mock.calls.at(-1).arguments, [[{ excerpt: "Newest" }]]);
     assert.ok(
       !((items, expected) => items.some((item) => isDeepStrictEqual(item, expected)))(
-        two.setAllMessages.mock.calls.map((call) => call.arguments),
+        globalThis.callArgs(two.setAllMessages),
         [[{ excerpt: "Intermediate" }]],
       ),
     );
@@ -396,7 +396,7 @@ describe("Tasks consumed service ownership", () => {
     current(events);
     t.mock.timers.tick(150);
     assert.equal(main.refreshTargets.mock.callCount(), 1);
-    assert.ok(main.refreshTargets.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [])));
+    globalThis.assertCalledWith(main.refreshTargets);
   });
 
   it("suppresses a rejected status toggle after its activation is replaced", async (t) => {

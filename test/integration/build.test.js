@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -134,7 +133,7 @@ describe("Tasks workspace integration", () => {
       "the task picker to load its choices",
     );
     assert.deepEqual(main.manager.getJobs(), []);
-    assert.ok(panel.list.children.length === 0);
+    assert.equal(panel.list.children.length, 0);
     const picker = main.selectListHost.getModel();
     const chosen = main.targets.find((entry) => entry.name === "Second");
     await picker.selectItemById(chosen.id);
@@ -550,12 +549,7 @@ describe("Tasks workspace integration", () => {
       const earlier = main.runTarget(task);
       editor.setText("next");
       const later = main.runTarget(task);
-      assert.ok(
-        ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
-          lookup.mock.calls,
-          [editor.getPath(), { exact: true }],
-        ),
-      );
+      globalThis.assertCalledWith(lookup, editor.getPath(), { exact: true });
       assert.equal(save.mock.callCount(), 1);
       first.resolve();
       await window.flushMicrotasks();

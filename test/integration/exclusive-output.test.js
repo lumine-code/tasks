@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const path = require("node:path");
 const childProcess = require("node:child_process");
 const { EventEmitter } = require("node:events");
@@ -340,12 +339,7 @@ describe("Exclusive task output", () => {
     };
     const owner = run(first, firstSource);
     await started(owner);
-    assert.ok(
-      ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
-        diagnosticPaths.mock.calls,
-        [firstSource, owner.plan],
-      ),
-    );
+    globalThis.assertCalledWith(diagnosticPaths, firstSource, owner.plan);
     owner.stop();
     assert.equal((await owner.completion).state, "cancelled");
     await entered;
@@ -488,8 +482,8 @@ describe("Exclusive task output", () => {
     job.process.emit("close", 0, null);
     await job.completion;
     assert.equal(trace.mock.callCount(), 2);
-    const [startEntry, finishEntry] = trace.mock.calls
-      .map((call) => call.arguments)
+    const [startEntry, finishEntry] = globalThis
+      .callArgs(trace)
       .map(([line]) => JSON.parse(line.slice("[Tasks] ".length)));
     const { time, ...start } = startEntry;
     assert.deepEqual(start, {

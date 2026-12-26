@@ -196,7 +196,7 @@ describe("Tasks target catalog and task identity", () => {
       targets.map((target) => canonical(target.cwd)).sort(),
       [roots[0], nested, roots[1]].map(canonical).sort(),
     );
-    assert.ok(main.manager.getJobs().length === 0);
+    assert.equal(main.manager.getJobs().length, 0);
     for (const target of targets) {
       assert.equal(target.id, main.manager.key(target.providerId, target.filePath));
       assert.equal(
@@ -328,7 +328,7 @@ describe("Tasks target catalog and task identity", () => {
       main.manager.getTargets().some((target) => target.id === configured.id),
       true,
     );
-    assert.ok(main.manager.getJobs().length === 0);
+    assert.equal(main.manager.getJobs().length, 0);
     const job = await main.runTarget(configured);
     await job.completion;
     assert.equal(job.stdout, "configured");
@@ -407,7 +407,7 @@ describe("Tasks target catalog and task identity", () => {
     const picker = main.selectListHost.getModel();
     assert.equal(main.selectListHost.isVisible(), true);
     assert.equal(picker.getItems().length, 2);
-    assert.ok(main.manager.getJobs().length === 0);
+    assert.equal(main.manager.getJobs().length, 0);
     assert.equal(run.mock.callCount(), 0);
     const index = picker.getItems().findIndex((target) => target.name === "Second");
     const chosen = picker.getItems()[index];
