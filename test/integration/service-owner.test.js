@@ -283,11 +283,10 @@ describe("Tasks consumed service ownership", () => {
     messages = [{ excerpt: "Intermediate" }];
     main.publishDiagnostics();
     assert.deepEqual(two.setAllMessages.mock.calls.at(-1).arguments, [[{ excerpt: "Newest" }]]);
-    assert.ok(
-      !((items, expected) => items.some((item) => isDeepStrictEqual(item, expected)))(
-        globalThis.callArgs(two.setAllMessages),
-        [[{ excerpt: "Intermediate" }]],
-      ),
+    const intermediate = [[{ excerpt: "Intermediate" }]];
+    assert.equal(
+      two.setAllMessages.mock.calls.some((call) => isDeepStrictEqual(call.arguments, intermediate)),
+      false,
     );
   });
 
