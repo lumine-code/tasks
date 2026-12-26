@@ -1,7 +1,7 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const temp = require("@lumine-code/fs-temp").track();
+const fs = require("node:fs");
 const { Emitter } = require("lumine");
 
 describe("Task artifact activity", () => {
@@ -12,7 +12,7 @@ describe("Task artifact activity", () => {
     // same renderer clock and wait for the notifications they actually produce.
 
     const ArtifactIndex = require("../../lib/artifact-index");
-    const profile = temp.mkdirSync({ dir: lumine.getConfigDirPath(), prefix: "artifact-index-" });
+    const profile = fs.mkdtempSync(path.join(lumine.getConfigDirPath(), "artifact-index-"));
     index = new ArtifactIndex(profile);
     writer = new ArtifactIndex(profile);
     pdf = path.join(profile, "output.pdf");
@@ -38,14 +38,7 @@ describe("Task artifact activity", () => {
       onDidError: (callback) => events.on("error", callback),
       dispose: t.mock.fn(() => events.dispose()),
     };
-    t.mock.method(
-      lumine.fileWatchClient,
-      "watchFile",
-      (
-        (value) => () =>
-          value
-      )(watcher),
-    );
+    t.mock.method(lumine.fileWatchClient, "watchFile", globalThis.mockResult.value(watcher));
   });
 
   afterEach(async () => {

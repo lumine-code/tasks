@@ -212,14 +212,7 @@ describe("Tasks observed document list", () => {
     list = new ObservedList(manager);
     await list.update();
     const pending = Promise.withResolvers();
-    t.mock.method(
-      list.selectList,
-      "setItems",
-      (
-        (value) => () =>
-          value
-      )(pending.promise),
-    );
+    t.mock.method(list.selectList, "setItems", globalThis.mockResult.value(pending.promise));
     const notify = t.mock.method(lumine.notifications, "addError", () => {});
     const updating = list.update();
     await list.destroy();
@@ -233,14 +226,7 @@ describe("Tasks observed document list", () => {
     list = new ObservedList(manager);
     await list.update();
     const pending = Promise.withResolvers();
-    t.mock.method(
-      list.selectList,
-      "setItems",
-      (
-        (value) => () =>
-          value
-      )(pending.promise),
-    );
+    t.mock.method(list.selectList, "setItems", globalThis.mockResult.value(pending.promise));
     const notify = t.mock.method(lumine.notifications, "addError", () => {});
     const updating = list.update();
     await list.selectList.setQuery("report");

@@ -3,6 +3,10 @@ const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
 const YamlLoader = require("../../lib/yaml-loader");
 
+function returning(value) {
+  return () => value;
+}
+
 describe("build YAML parser loading", () => {
   it("shares concurrent native imports and preserves CommonJS parser identity", async (t) => {
     const loader = new YamlLoader();
@@ -21,13 +25,7 @@ describe("build YAML parser loading", () => {
     const loader = new YamlLoader();
     const nativeImport = loader.importParser.bind(loader);
     const failure = new Error("temporary parser failure");
-    const imported = t.mock.method(
-      loader,
-      "importParser",
-      ((value) => () => {
-        return value;
-      })(Promise.reject(failure)),
-    );
+    const imported = t.mock.method(loader, "importParser", returning(Promise.reject(failure)));
     const first = loader.load();
     const second = loader.load();
     await assert.rejects(

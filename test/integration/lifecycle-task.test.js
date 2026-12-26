@@ -241,10 +241,7 @@ describe("Tasks task generation and shutdown", () => {
       t.mock.method(
         require("../../lib/output-lease"),
         "acquireOutputLocks",
-        (
-          (value) => () =>
-            Promise.resolve(value)
-        )({ release }),
+        globalThis.mockResult.resolve({ release }),
       );
       const job = run();
       await started(job);

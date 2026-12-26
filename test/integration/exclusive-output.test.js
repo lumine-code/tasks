@@ -17,12 +17,7 @@ describe("Exclusive task output", () => {
     const TaskManager = require("../../lib/task-manager");
     first = new TaskManager();
     second = new TaskManager();
-    prepare = t.mock.fn(
-      (
-        (value) => () =>
-          value
-      )({ cmd: "compiler" }),
-    );
+    prepare = t.mock.fn(globalThis.mockResult.value({ cmd: "compiler" }));
     provider = {
       id: "compiler",
       name: "Compiler",
@@ -246,12 +241,7 @@ describe("Exclusive task output", () => {
       described = true;
       return { cmd: "original-compiler", args, outputLocks: [sharedOutput] };
     };
-    prepare.mock.mockImplementation(
-      (
-        (value) => () =>
-          value
-      )({ cmd: "different-compiler" }),
-    );
+    prepare.mock.mockImplementation(globalThis.mockResult.value({ cmd: "different-compiler" }));
     const job = run(second, firstSource);
     await window.conditionPromise(() => described, "the command to be described");
     assert.equal(prepare.mock.callCount(), 0);
@@ -469,10 +459,7 @@ describe("Exclusive task output", () => {
 
   it("records the trigger, compiler PID and absolute paths after a successful spawn", async (t) => {
     prepare.mock.mockImplementation(
-      (
-        (value) => () =>
-          value
-      )({ cmd: "compiler", traceProcess: true }),
+      globalThis.mockResult.value({ cmd: "compiler", traceProcess: true }),
     );
     const trace = t.mock.method(console, "log", () => {});
     const job = run(first, firstSource, "save");

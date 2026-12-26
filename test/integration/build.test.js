@@ -427,14 +427,7 @@ describe("Tasks workspace integration", () => {
     const currentSave = new Promise((resolve) => {
       releaseCurrent = resolve;
     });
-    t.mock.method(
-      editor,
-      "save",
-      (
-        (values) => () =>
-          values.shift()
-      )([oldSave, currentSave]),
-    );
+    t.mock.method(editor, "save", globalThis.mockResult.sequence([oldSave, currentSave]));
     const retiredManager = main.manager;
     const stale = main.runTarget(main.targets[0]);
     await lumine.packages.deactivatePackage("tasks");
@@ -472,14 +465,7 @@ describe("Tasks workspace integration", () => {
     const buffer = editor.getBuffer();
     editor.setText("modified");
     const writing = Promise.withResolvers();
-    const save = t.mock.method(
-      buffer,
-      "save",
-      (
-        (value) => () =>
-          value
-      )(writing.promise),
-    );
+    const save = t.mock.method(buffer, "save", globalThis.mockResult.value(writing.promise));
     const run = t.mock.method(main.manager, "run", () => "started");
     const pending = main.targets.map((task) => main.runTarget(task));
     try {
@@ -502,14 +488,7 @@ describe("Tasks workspace integration", () => {
     const other = await lumine.workspace.open(otherPath, { activateItem: false });
     other.setText("modified");
     const writing = Promise.withResolvers();
-    const save = t.mock.method(
-      other,
-      "save",
-      (
-        (value) => () =>
-          value
-      )(writing.promise),
-    );
+    const save = t.mock.method(other, "save", globalThis.mockResult.value(writing.promise));
     const run = t.mock.method(main.manager, "run", () => {});
     lumine.config.set("tasks.saveOnBuild", true);
     const pending = main.runTarget(main.targets[0], { editor });
@@ -539,10 +518,7 @@ describe("Tasks workspace integration", () => {
       const save = t.mock.method(
         editor,
         "save",
-        (
-          (values) => () =>
-            values.shift()
-        )([first.promise, next.promise]),
+        globalThis.mockResult.sequence([first.promise, next.promise]),
       );
       const run = t.mock.method(main.manager, "run", () => "started");
       editor.setText("first");

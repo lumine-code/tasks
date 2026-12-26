@@ -40,12 +40,7 @@ describe("Task execution actions", () => {
       name: "Action fixture",
       supports: () => true,
       prepare: t.mock.fn(plan),
-      collectResult: t.mock.fn(
-        (
-          (value) => () =>
-            value
-        )({}),
-      ),
+      collectResult: t.mock.fn(globalThis.mockResult.value({})),
     };
     registration = manager.registerProvider(provider);
   });
@@ -77,10 +72,7 @@ describe("Task execution actions", () => {
   it("exposes detached metadata without exposing callbacks or performing work during queries", async () => {
     const action = descriptor();
     provider.collectResult.mock.mockImplementation(
-      (
-        (value) => () =>
-          value
-      )({ actions: [action] }),
+      globalThis.mockResult.value({ actions: [action] }),
     );
     const job = await complete();
     const metadata = manager.getActions(job);
@@ -183,10 +175,7 @@ describe("Task execution actions", () => {
   it("rejects a copied job or unknown action instead of resolving another execution by id", async () => {
     const action = descriptor();
     provider.collectResult.mock.mockImplementation(
-      (
-        (value) => () =>
-          value
-      )({ actions: [action] }),
+      globalThis.mockResult.value({ actions: [action] }),
     );
     const job = await complete();
     const copy = { ...job };
@@ -200,10 +189,7 @@ describe("Task execution actions", () => {
   it("does not revive old actions when a replacement provider reuses the same id", async () => {
     const oldAction = descriptor();
     provider.collectResult.mock.mockImplementation(
-      (
-        (value) => () =>
-          value
-      )({ actions: [oldAction] }),
+      globalThis.mockResult.value({ actions: [oldAction] }),
     );
     const previous = await complete();
     registration.dispose();
@@ -251,10 +237,7 @@ describe("Task execution actions", () => {
       return new Promise(() => {});
     });
     provider.collectResult.mock.mockImplementation(
-      (
-        (value) => () =>
-          value
-      )({ actions: [action] }),
+      globalThis.mockResult.value({ actions: [action] }),
     );
     const previous = await complete();
     const pending = manager.runAction(previous, action.id);
@@ -284,10 +267,7 @@ describe("Task execution actions", () => {
     const callback = t.mock.fn(() => new Promise((resolve) => (release = resolve)));
     const action = descriptor(callback);
     provider.collectResult.mock.mockImplementation(
-      (
-        (value) => () =>
-          value
-      )({ actions: [action] }),
+      globalThis.mockResult.value({ actions: [action] }),
     );
     const job = await complete();
     const pending = manager.runAction(job, action.id);
@@ -304,18 +284,10 @@ describe("Task execution actions", () => {
   });
 
   it("allows an unavailable handler to return false without reporting an error or consuming its action", async (t) => {
-    const callback = t.mock.fn(
-      (
-        (values) => () =>
-          values.shift()
-      )([false, true]),
-    );
+    const callback = t.mock.fn(globalThis.mockResult.sequence([false, true]));
     const action = descriptor(callback);
     provider.collectResult.mock.mockImplementation(
-      (
-        (value) => () =>
-          value
-      )({ actions: [action] }),
+      globalThis.mockResult.value({ actions: [action] }),
     );
     const job = await complete();
 
@@ -338,10 +310,7 @@ describe("Task execution actions", () => {
         return new Promise((_resolve, fail) => (reject = fail));
       });
       provider.collectResult.mock.mockImplementation(
-        (
-          (value) => () =>
-            value
-        )({ actions: [action] }),
+        globalThis.mockResult.value({ actions: [action] }),
       );
       const job = await complete();
       const pending = manager.runAction(job, action.id);
@@ -377,10 +346,7 @@ describe("Task execution actions", () => {
       id: "async-failure",
     };
     provider.collectResult.mock.mockImplementation(
-      (
-        (value) => () =>
-          value
-      )({ actions: [synchronous, asynchronous] }),
+      globalThis.mockResult.value({ actions: [synchronous, asynchronous] }),
     );
     const job = await complete();
     const text = job.log.getText();
@@ -404,10 +370,7 @@ describe("Task execution actions", () => {
       throw null;
     });
     provider.collectResult.mock.mockImplementation(
-      (
-        (value) => () =>
-          value
-      )({ actions: [action] }),
+      globalThis.mockResult.value({ actions: [action] }),
     );
     const job = await complete();
 
@@ -422,10 +385,7 @@ describe("Task execution actions", () => {
   it("allows a collected cancelled result action with a signal separate from process execution", async () => {
     const action = descriptor();
     provider.collectResult.mock.mockImplementation(
-      (
-        (value) => () =>
-          value
-      )({ actions: [action] }),
+      globalThis.mockResult.value({ actions: [action] }),
     );
     const job = await complete(source, { code: null, signal: "SIGTERM" });
     assert.equal(job.state, "cancelled");

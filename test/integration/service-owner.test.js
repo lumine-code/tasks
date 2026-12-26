@@ -16,14 +16,7 @@ describe("Tasks consumed service ownership", () => {
     const status = await lumine.packages.activatePackage("status-bar");
     StatusBarView = status.mainModule.statusBar.constructor;
     main = (await lumine.packages.activatePackage("tasks")).mainModule;
-    t.mock.method(
-      main,
-      "refreshTargets",
-      (
-        (value) => () =>
-          Promise.resolve(value)
-      )([]),
-    );
+    t.mock.method(main, "refreshTargets", globalThis.mockResult.resolve([]));
     lumine.config.set("tasks.statusBar", false);
     leases = new CompositeDisposable();
     bars = [];
@@ -261,14 +254,7 @@ describe("Tasks consumed service ownership", () => {
         ],
       },
     };
-    t.mock.method(
-      main.manager,
-      "getMessages",
-      (
-        (value) => () =>
-          value
-      )([diagnostic]),
-    );
+    t.mock.method(main.manager, "getMessages", globalThis.mockResult.value([diagnostic]));
     const delegate = indie(t);
     delegate.setAllMessages.mock.mockImplementation((messages) => {
       messages[0].excerpt = "Consumer edit";
@@ -307,12 +293,7 @@ describe("Tasks consumed service ownership", () => {
 
   it("does not start compilers or busy work while binding services and querying state", (t) => {
     const spawn = t.mock.method(childProcess, "spawn", () => {});
-    const create = t.mock.fn(
-      (
-        (value) => () =>
-          value
-      )(work(t)),
-    );
+    const create = t.mock.fn(globalThis.mockResult.value(work(t)));
     const prepare = t.mock.fn();
     const manager = main.provideTasks();
     leases.add(

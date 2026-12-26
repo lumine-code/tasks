@@ -357,10 +357,7 @@ describe("Tasks scrollbar navigation", () => {
     t.mock.method(
       lumine.workspace.getCenter(),
       "getActivePane",
-      (
-        (value) => () =>
-          value
-      )({ activate }),
+      globalThis.mockResult.value({ activate }),
     );
     const reveal = t.mock.method(lumine.scrollbars, "reveal", () => {});
 

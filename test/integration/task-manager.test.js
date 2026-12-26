@@ -614,10 +614,7 @@ describe("Shared build tasks", () => {
       t.mock.method(
         require("../../lib/output-lease"),
         "acquireOutputLocks",
-        (
-          (value) => () =>
-            Promise.resolve(value)
-        )({ release }),
+        globalThis.mockResult.resolve({ release }),
       );
       provider.getExclusiveOutput = () => source + ".pdf";
       provider.retireExecution = t.mock.fn();
@@ -658,11 +655,7 @@ describe("Shared build tasks", () => {
         const error = new Error("The sweep could not start.");
         const sweep = new EventEmitter();
         if (timing === "synchronous")
-          spawn.mock.mockImplementation(
-            ((value) => () => {
-              throw typeof value === "string" ? new Error(value) : value;
-            })(error),
-          );
+          spawn.mock.mockImplementation(globalThis.mockResult.throw(error));
         else spawn.mock.mockImplementation(() => sweep);
         job.stop();
         if (timing === "asynchronous") {

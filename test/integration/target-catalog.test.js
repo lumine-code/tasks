@@ -134,10 +134,7 @@ describe("Tasks target catalog and task identity", () => {
       t.mock.method(
         lumine.workspace.getCenter(),
         "getActivePaneItem",
-        (
-          (value) => () =>
-            value
-        )({
+        globalThis.mockResult.value({
           getPath: () => artifactPath,
           getResolvedBuildTarget: () => (binding === "verified view" ? verified : null),
         }),
