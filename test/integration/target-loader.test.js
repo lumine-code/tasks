@@ -4,7 +4,6 @@ const { isDeepStrictEqual } = require("node:util");
 const fs = require("node:fs");
 const fsPromises = require("node:fs/promises");
 const path = require("node:path");
-const temp = require("@lumine-code/fs-temp").track();
 const YamlLoader = require("../../lib/yaml-loader");
 const {
   DEFAULT_CONFIG_PATH,
@@ -19,8 +18,11 @@ const {
 
 describe("tasks configuration loader", () => {
   let directory;
+  // The runner removes its private profile even when Electron skips process exit hooks.
+  const fixtureDirectory = (prefix) =>
+    fs.realpathSync.native(fs.mkdtempSync(path.join(lumine.getConfigDirPath(), prefix)));
   beforeEach(() => {
-    directory = fs.realpathSync.native(temp.mkdirSync("lumine-tasks-configs-"));
+    directory = fixtureDirectory("lumine-tasks-configs-");
   });
 
   function writeConfig(relativeDirectory, document, filename = DEFAULT_CONFIG_PATH) {
@@ -285,7 +287,7 @@ describe("tasks configuration loader", () => {
 
   it("never follows directory symlinks or Windows junctions even when core follows links", async () => {
     writeConfig("real", { name: "Real", cmd: "node" });
-    const outside = fs.realpathSync.native(temp.mkdirSync("lumine-tasks-outside-"));
+    const outside = fixtureDirectory("lumine-tasks-outside-");
     fs.mkdirSync(path.join(outside, ".lumine"));
     fs.writeFileSync(
       path.join(outside, ".lumine", "tasks.json"),
