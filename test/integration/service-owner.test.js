@@ -118,6 +118,45 @@ describe("Tasks consumed service ownership", () => {
     assert.equal(tiles(staleBar).length, 0);
   });
 
+  it("starts a job on the surviving provider during another consumer's cleanup", (t) => {
+    const hub = new lumine.packages.serviceHub.constructor();
+    const previous = { create: t.mock.fn(() => work(t)) };
+    const newest = { create: t.mock.fn(() => work(t)) };
+    try {
+      hub.consume("busy-signal", "^1", (service) => ({
+        dispose() {
+          if (service === newest) start();
+        },
+      }));
+      hub.consume("busy-signal", "^1", main.consumeBusySignal.bind(main));
+      hub.provide("busy-signal", "1.0.0", previous);
+      hub.provide("busy-signal", "1.0.0", newest).dispose();
+      assert.equal(previous.create.mock.callCount(), 1);
+      assert.equal(newest.create.mock.callCount(), 0);
+    } finally {
+      hub.clear();
+    }
+  });
+
+  it("releases the other active reporters when one provider handle fails to dispose", (t) => {
+    const failure = new Error("Cannot detach the first reporter");
+    const first = work(t);
+    first.dispose.mock.mockImplementation(() => {
+      throw failure;
+    });
+    const second = work(t);
+    const handles = [first, second];
+    const lease = main.consumeBusySignal({ create: () => handles.shift() });
+    start(main.manager, "first");
+    start(main.manager, "second");
+    assert.throws(
+      () => lease.dispose(),
+      (error) => error === failure,
+    );
+    assert.equal(second.dispose.mock.callCount(), 1);
+    assert.equal(main.busyJobs.size, 0);
+  });
+
   it("keeps active work until a shared busy payload's final lease retires", (t) => {
     const busy = work(t);
     const value = {
