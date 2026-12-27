@@ -49,6 +49,26 @@ describe("Tasks configuration refresh", () => {
   const crawled = () =>
     crawl.mock.calls.map(({ arguments: [options] }) => options.directoryPaths[0]).sort();
 
+  it("creates the configuration catalogue on the first folder and releases it on the last", async () => {
+    const root = roots[0];
+    roots.length = 0;
+    await lumine.packages.deactivatePackage("tasks");
+    main = (await lumine.packages.activatePackage("tasks")).mainModule;
+    await main.refreshTask;
+    assert.equal(main.catalog, null);
+    assert.equal(main.provideTasks(), main.manager);
+    changed([{ path: path.join(root, ".lumine/tasks.json") }]);
+    assert.deepEqual(crawled(), []);
+    roots.push(root);
+    await main.refreshTargets();
+    assert.deepEqual(crawled(), [root]);
+    assert.equal(main.targets[0].name, "Task 0");
+    roots.length = 0;
+    await main.refreshTargets();
+    assert.equal(main.catalog, null);
+    assert.deepEqual(main.targets, []);
+  });
+
   it("uses the current project snapshot for the active file and releases the index on close", async () => {
     const nested = path.join(roots[0], "nested");
     const file = path.join(nested, "document.txt");
