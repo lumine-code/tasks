@@ -143,6 +143,7 @@
   },
   "specPackages": [
     "busy-signal",
-    "linter"
+    "linter",
+    "notifications"
   ]
 }

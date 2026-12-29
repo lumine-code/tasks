@@ -86,6 +86,39 @@ describe("Tasks lifecycle notifications", () => {
     return job;
   }
 
+  it("closes only the chosen execution's start and result through Mark as read", async () => {
+    for (const notice of Object.values(notices)) notice.mock.restore();
+    await lumine.packages.activatePackage("notifications");
+    provider({
+      collectResult: () => ({
+        actions: [{ id: "open-result", label: "Open Result", run: async () => true }],
+      }),
+    });
+    const offset = lumine.notifications.getNotifications().length;
+    const previous = await complete();
+    await complete();
+    const [start, result, nextStart, nextResult] = lumine.notifications
+      .getNotifications()
+      .slice(offset)
+      .filter((notice) => notice.getMessage().endsWith(": Fixture"));
+    const view = lumine.views.getView(nextResult);
+    await view.getRenderPromise();
+    const actions = [...view.element.querySelectorAll(".btn-toolbar .btn")];
+    assert.deepEqual(
+      actions.map((button) => button.textContent),
+      ["Open log", "Mark as read", "Open Result"],
+    );
+    actions[1].click();
+    assert.equal(nextStart.isDismissed(), true);
+    assert.equal(nextResult.isDismissed(), true);
+    assert.equal(start.isDismissed(), false);
+    assert.equal(result.isDismissed(), false);
+    assert.deepEqual([...main.unseenJobs.values()], [previous]);
+    result.dismiss();
+    assert.equal(start.isDismissed(), true);
+    assert.deepEqual([...main.unseenJobs.values()], [previous]);
+  });
+
   function expectQuiet() {
     for (const notice of Object.values(notices)) assert.equal(notice.mock.callCount(), 0);
   }
@@ -321,11 +354,19 @@ describe("Tasks lifecycle notifications", () => {
     const passed = await complete();
     const passedNotice = notices.addSuccess.mock.calls.at(-1);
     const cancelled = await started();
+    const cancelledSequence = notices.addInfo.mock.calls.at(-1).arguments[1].sequence;
     cancelled.stop();
     await cancelled.completion;
     const cancelledNotice = notices.addWarning.mock.calls.at(-1);
     const failed = await complete(7);
     const failedNotice = notices.addError.mock.calls.at(-1);
+    assert.equal(typeof cancelledSequence, "symbol");
+    assert.equal(cancelledNotice.arguments[1].sequence, cancelledSequence);
+    assert.equal(
+      failedNotice.arguments[1].sequence,
+      notices.addInfo.mock.calls.at(-1).arguments[1].sequence,
+    );
+    assert.notEqual(failedNotice.arguments[1].sequence, cancelledSequence);
     const editor = await lumine.workspace.open(source);
     const dock = lumine.workspace.getBottomDock();
     dock.hide();
@@ -437,11 +478,13 @@ describe("Tasks lifecycle notifications", () => {
 
   it("keeps a result acknowledged when its notification action runs during publication", async (t) => {
     provider();
+    const dismiss = t.mock.fn();
     notices.addError.mock.mockImplementation((_message, options) => {
       options.buttons.find((action) => action.text === "Mark as read").onDidClick();
-      return { dismiss: t.mock.fn() };
+      return { dismiss };
     });
     const failed = await complete(7);
+    assert.equal(dismiss.mock.callCount(), 1);
     assert.equal(notices.addError.mock.callCount(), 1);
     assert.deepEqual(main.manager.getJobs(), [failed]);
     assert.equal(main.unseenJobs.size, 0);
