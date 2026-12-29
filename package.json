@@ -114,6 +114,11 @@
     }
   },
   "consumedServices": {
+    "tree-view.sorting": {
+      "versions": {
+        "^1.1.0": "consumeTreeViewSorting"
+      }
+    },
     "status-bar": {
       "versions": {
         "^2.0.0": "consumeStatusBar"

@@ -145,6 +145,7 @@ Adjust the output surface in your `styles.css`:
 
 ## Services
 
+- `tree-view.sorting`: consumed to order observed documents within each provider.
 - [`tasks`](docs/tasks.md): provided to register document compilers, run and observe tasks, and inspect their diagnostics, logs and artifacts.
 - `status-bar`: consumed to show progress, unread results and the observed-document count.
 - `busy-signal`: consumed to report a target while its process is running.

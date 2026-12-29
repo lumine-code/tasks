@@ -67,6 +67,35 @@ describe("Tasks observed document list", () => {
     return entry;
   }
 
+  it("sorts observed paths separately for each provider and skips stale loads", async () => {
+    const first = source("a.tex");
+    source("b.typ", "typst-tools");
+    const second = source("z.tex");
+    source("c.typ", "typst-tools");
+    const pending = Promise.withResolvers();
+    const sorting = {
+      current: {
+        sortProjectPaths: async (items, { getPath }) => {
+          assert.equal(items[0].providerId, items[1].providerId);
+          assert.equal(getPath(items[0]), items[0].filePath);
+          if (items[0].providerId === "latex-tools") await pending.promise;
+          return items.toReversed();
+        },
+      },
+    };
+    list = new ObservedList(manager, sorting);
+    const stale = list.update();
+    entries = [first, second];
+    sorting.current = { sortProjectPaths: async (items) => items.toReversed() };
+    await list.update();
+    pending.resolve();
+    await stale;
+    assert.deepEqual(
+      list.selectList.getItems().map((row) => row.filePath),
+      [second.filePath, first.filePath],
+    );
+  });
+
   it("renders and searches mixed providers using project-relative source paths", async () => {
     source("documents/report.tex");
     source("documents/report.typ", "typst-tools");
