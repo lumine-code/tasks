@@ -69,6 +69,45 @@ describe("Shared Tasks status control", () => {
   const started = (job) =>
     window.conditionPromise(() => Boolean(job.process), "the status fixture to start");
 
+  it("streams output to the live log and service without rebuilding history or diagnostics", async (t) => {
+    provider("compiler");
+    const job = main.manager.run({ providerId: "compiler", filePath: source });
+    await started(job);
+    const panel = main.ensurePanel();
+    panel.showJob(job.id);
+    panel.show();
+    const refresh = t.mock.method(panel, "refreshJobs");
+    const reports = t.mock.method(main, "publishDiagnostics");
+    const updates = [];
+    leases.push(main.manager.onDidChangeJob((value) => updates.push(value.stdout.length)));
+    const output = job.process.stdout;
+
+    for (let i = 0; i < 50; i++) output.emit("data", Buffer.from("ok\n"));
+    assert.deepEqual(
+      updates,
+      Array.from({ length: 50 }, (_, i) => (i + 1) * 3),
+    );
+    assert.equal(panel.output.textContent, job.log.getText());
+    assert.equal(refresh.mock.callCount(), 0);
+    assert.equal(reports.mock.callCount(), 0);
+
+    panel.hide();
+    const previous = panel.output.textContent;
+    for (let i = 0; i < 50; i++) output.emit("data", Buffer.from("more\n"));
+    assert.equal(panel.output.textContent, previous);
+    assert.equal(panel.followFrame.pending, false);
+    assert.equal(updates.length, 100);
+    panel.show();
+    assert.equal(panel.output.textContent, job.log.getText());
+    assert.ok(panel.output.textContent.endsWith("more\n".repeat(50)));
+
+    job.process.emit("close", 0, null);
+    await job.completion;
+    assert.equal(panel.element.dataset.state, "passed");
+    assert.ok(refresh.mock.callCount() > 0);
+    assert.ok(reports.mock.callCount() > 0);
+  });
+
   it("owns one themed tools icon across multiple document providers", () => {
     provider("first");
     provider("second");

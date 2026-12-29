@@ -100,10 +100,6 @@ describe("Tasks scrollbar navigation", () => {
   }
 
   async function focusForKeyboard(element) {
-    await ipcRenderer.invoke("lumine:window", "focus");
-    await window.waitForFrames(() => document.hasFocus(), {
-      description: "trusted Tasks keyboard input to belong to the spec window",
-    });
     element.focus({ preventScroll: true });
     assert.equal(document.activeElement, element);
   }
@@ -122,35 +118,64 @@ describe("Tasks scrollbar navigation", () => {
     await focusForKeyboard(panel.output);
   }
 
-  it("handles physical history arrows and Enter, including the unchanged first-row boundary", async (t) => {
-    const rows = [...panel.list.children];
-    await focusForKeyboard(panel.list);
-    const reveal = t.mock.method(lumine.scrollbars, "reveal");
-    const top = panel.list.scrollTop;
-
-    await key("Down");
-    assert.equal(document.activeElement, rows[0]);
-    assert.equal(panel.list.scrollTop, top);
-    assert.deepEqual(globalThis.callArgs(reveal), [[panel.list]]);
-    await expectActivity(controllers[0]);
-
-    controllers[0].activity.clear();
-    reveal.mock.resetCalls();
-    await key("Up");
-    assert.equal(document.activeElement, rows[0]);
-    assert.equal(panel.list.scrollTop, top);
-    assert.deepEqual(globalThis.callArgs(reveal), [[panel.list]]);
-    await expectActivity(controllers[0]);
-
-    await key("Down");
-    assert.equal(document.activeElement, rows[1]);
-    reveal.mock.resetCalls();
-    await key("Enter");
-    assert.equal(panel.mode, "details");
-    assert.equal(panel.selectedJob.id, rows[1].dataset.jobId);
-    assert.deepEqual(globalThis.callArgs(reveal), [[panel.output]]);
-    await expectActivity(controllers[1]);
+  it("uses the native middle click only within a single completed history row", async () => {
+    const [first, second] = panel.list.children;
+    const send = async (type, target) => {
+      const rect = target.getBoundingClientRect();
+      const x = Math.round(rect.left + 40);
+      const y = Math.round(rect.top + rect.height / 2);
+      assert.ok(target.contains(document.elementFromPoint(x, y)));
+      await ipcRenderer.invoke("lumine:window", "sendInputEvent", {
+        type,
+        x,
+        y,
+        globalX: x,
+        globalY: y,
+        button: "middle",
+        clickCount: 1,
+      });
+    };
+    await send("mouseDown", first);
+    await send("mouseUp", second);
+    await send("mouseDown", first);
+    await send("mouseUp", first);
+    await globalThis.waitForFrames(() => manager.removeLog.mock.callCount() > 0);
+    assert.deepEqual(globalThis.callArgs(manager.removeLog), [[first.dataset.jobId]]);
+    assert.equal(panel.mode, "list");
   });
+
+  globalThis.itWithDocumentFocus(
+    "handles physical history arrows and Enter, including the unchanged first-row boundary",
+    async (t) => {
+      const rows = [...panel.list.children];
+      await focusForKeyboard(panel.list);
+      const reveal = t.mock.method(lumine.scrollbars, "reveal");
+      const top = panel.list.scrollTop;
+
+      await key("Down");
+      assert.equal(document.activeElement, rows[0]);
+      assert.equal(panel.list.scrollTop, top);
+      assert.deepEqual(globalThis.callArgs(reveal), [[panel.list]]);
+      await expectActivity(controllers[0]);
+
+      controllers[0].activity.clear();
+      reveal.mock.resetCalls();
+      await key("Up");
+      assert.equal(document.activeElement, rows[0]);
+      assert.equal(panel.list.scrollTop, top);
+      assert.deepEqual(globalThis.callArgs(reveal), [[panel.list]]);
+      await expectActivity(controllers[0]);
+
+      await key("Down");
+      assert.equal(document.activeElement, rows[1]);
+      reveal.mock.resetCalls();
+      await key("Enter");
+      assert.equal(panel.mode, "details");
+      assert.equal(panel.selectedJob.id, rows[1].dataset.jobId);
+      assert.deepEqual(globalThis.callArgs(reveal), [[panel.output]]);
+      await expectActivity(controllers[1]);
+    },
+  );
 
   const logKeys = [
     ["Up", [], -1, "line"],
@@ -172,109 +197,121 @@ describe("Tasks scrollbar navigation", () => {
         ]),
   ];
   for (const [keyCode, modifiers, direction, unit] of logKeys) {
-    it(`scrolls the log and reveals its unchanged boundary for ${[...modifiers, keyCode === " " ? "Space" : keyCode].join("+")}`, async (t) => {
-      await showOutput();
-      const maximum = panel.output.scrollHeight - panel.output.clientHeight;
-      panel.output.scrollTop = Math.floor(maximum / 2);
-      const start = panel.output.scrollTop;
-      controllers[1].activity.clear();
-      const reveal = t.mock.method(lumine.scrollbars, "reveal");
+    globalThis.itWithDocumentFocus(
+      `scrolls the log and reveals its unchanged boundary for ${[...modifiers, keyCode === " " ? "Space" : keyCode].join("+")}`,
+      async (t) => {
+        await showOutput();
+        const maximum = panel.output.scrollHeight - panel.output.clientHeight;
+        panel.output.scrollTop = Math.floor(maximum / 2);
+        const start = panel.output.scrollTop;
+        controllers[1].activity.clear();
+        const reveal = t.mock.method(lumine.scrollbars, "reveal");
 
-      await key(keyCode, modifiers);
+        await key(keyCode, modifiers);
 
-      const moved = panel.output.scrollTop;
-      if (direction < 0) assert.ok(moved < start);
-      else assert.ok(moved > start);
-      if (unit === "edge") assert.equal(moved, direction < 0 ? 0 : maximum);
-      assert.deepEqual(globalThis.callArgs(reveal), [[panel.output]]);
-      await expectActivity(controllers[1]);
+        const moved = panel.output.scrollTop;
+        if (direction < 0) assert.ok(moved < start);
+        else assert.ok(moved > start);
+        if (unit === "edge") assert.equal(moved, direction < 0 ? 0 : maximum);
+        assert.deepEqual(globalThis.callArgs(reveal), [[panel.output]]);
+        await expectActivity(controllers[1]);
 
-      const boundary = direction < 0 ? 0 : maximum;
-      panel.output.scrollTop = boundary;
-      controllers[1].activity.clear();
-      reveal.mock.resetCalls();
-      await key(keyCode, modifiers);
+        const boundary = direction < 0 ? 0 : maximum;
+        panel.output.scrollTop = boundary;
+        controllers[1].activity.clear();
+        reveal.mock.resetCalls();
+        await key(keyCode, modifiers);
 
-      assert.equal(panel.output.scrollTop, boundary);
-      assert.deepEqual(globalThis.callArgs(reveal), [[panel.output]]);
-      await expectActivity(controllers[1]);
-    });
+        assert.equal(panel.output.scrollTop, boundary);
+        assert.deepEqual(globalThis.callArgs(reveal), [[panel.output]]);
+        await expectActivity(controllers[1]);
+      },
+    );
   }
 
-  it("keeps physical header activation and source-link Enter separate from history selection", async (t) => {
-    const header = panel.headers.get("target").button;
-    const previousDirection = panel.sortDirection;
-    const reveal = t.mock.method(lumine.scrollbars, "reveal");
-    await focusForKeyboard(header);
+  globalThis.itWithDocumentFocus(
+    "keeps physical header activation and source-link Enter separate from history selection",
+    async (t) => {
+      const header = panel.headers.get("target").button;
+      const previousDirection = panel.sortDirection;
+      const reveal = t.mock.method(lumine.scrollbars, "reveal");
+      await focusForKeyboard(header);
 
-    await key("Down");
-    assert.equal(document.activeElement, header);
-    await key("Enter", [], true);
-    assert.notEqual(panel.sortDirection, previousDirection);
-    assert.equal(panel.mode, "list");
-    assert.equal(reveal.mock.callCount(), 0);
+      await key("Down");
+      assert.equal(document.activeElement, header);
+      await key("Enter", [], true);
+      assert.notEqual(panel.sortDirection, previousDirection);
+      assert.equal(panel.mode, "list");
+      assert.equal(reveal.mock.callCount(), 0);
 
-    const selected = jobs.find((job) => job.id === row().dataset.jobId);
-    const sourceLink = panel.rows.get(selected.id).sourceLink;
-    const open = t.mock.method(lumine.workspace, "open", async () => {});
-    await focusForKeyboard(sourceLink);
-    await key("Enter");
-    assert.deepEqual(globalThis.callArgs(open), [[selected.filePath, { searchAllPanes: true }]]);
-    assert.equal(panel.mode, "list");
-    assert.deepEqual(globalThis.callArgs(reveal), [[panel.list]]);
-  });
+      const selected = jobs.find((job) => job.id === row().dataset.jobId);
+      const sourceLink = panel.rows.get(selected.id).sourceLink;
+      const open = t.mock.method(lumine.workspace, "open", async () => {});
+      await focusForKeyboard(sourceLink);
+      await key("Enter");
+      assert.deepEqual(globalThis.callArgs(open), [[selected.filePath, { searchAllPanes: true }]]);
+      assert.equal(panel.mode, "list");
+      assert.deepEqual(globalThis.callArgs(reveal), [[panel.list]]);
+    },
+  );
 
-  it("leaves log text selection, native copy and details inputs outside navigation activity", async (t) => {
-    await showOutput();
-    const text = panel.output.firstChild.firstChild;
-    const range = document.createRange();
-    range.setStart(text, 0);
-    range.setEnd(text, Math.min(6, text.length));
-    document.getSelection().addRange(range);
-    const selected = document.getSelection().toString();
-    assert.ok(selected.length > 0);
-    const reveal = t.mock.method(lumine.scrollbars, "reveal");
+  globalThis.itWithDocumentFocus(
+    "leaves log text selection, native copy and details inputs outside navigation activity",
+    async (t) => {
+      await showOutput();
+      const text = panel.output.firstChild.firstChild;
+      const range = document.createRange();
+      range.setStart(text, 0);
+      range.setEnd(text, Math.min(6, text.length));
+      document.getSelection().addRange(range);
+      const selected = document.getSelection().toString();
+      assert.ok(selected.length > 0);
+      const reveal = t.mock.method(lumine.scrollbars, "reveal");
 
-    await key("C", [process.platform === "darwin" ? "meta" : "control"]);
-    assert.equal(lumine.clipboard.read(), selected);
-    assert.equal(document.getSelection().toString(), selected);
-    await key("Down", ["shift"]);
-    assert.equal(reveal.mock.callCount(), 0);
+      await key("C", [process.platform === "darwin" ? "meta" : "control"]);
+      assert.equal(lumine.clipboard.read(), selected);
+      assert.equal(document.getSelection().toString(), selected);
+      await key("Down", ["shift"]);
+      assert.equal(reveal.mock.callCount(), 0);
 
-    const input = document.createElement("input");
-    input.value = "native text";
-    panel.detailsView.append(input);
-    await focusForKeyboard(input);
-    input.setSelectionRange(0, 0);
-    await key("End");
-    assert.equal(input.selectionStart, input.value.length);
-    assert.equal(reveal.mock.callCount(), 0);
-  });
+      const input = document.createElement("input");
+      input.value = "native text";
+      panel.detailsView.append(input);
+      await focusForKeyboard(input);
+      input.setSelectionRange(0, 0);
+      await key("End");
+      assert.equal(input.selectionStart, input.value.length);
+      assert.equal(reveal.mock.callCount(), 0);
+    },
+  );
 
-  it("keeps streamed follow-output scrolling quiet without renewing an earlier navigation pulse", async (t) => {
-    await showOutput();
-    lumine.config.set("tasks.scrollToEnd", true);
-    const controller = controllers[1];
-    controller.activity.clear();
-    const reveal = t.mock.method(lumine.scrollbars, "reveal");
+  globalThis.itWithDocumentFocus(
+    "keeps streamed follow-output scrolling quiet without renewing an earlier navigation pulse",
+    async (t) => {
+      await showOutput();
+      lumine.config.set("tasks.scrollToEnd", true);
+      const controller = controllers[1];
+      controller.activity.clear();
+      const reveal = t.mock.method(lumine.scrollbars, "reveal");
 
-    panel.model.append("\nNew streamed output\n");
-    await window.waitForFrames(
-      () => panel.output.scrollTop === panel.output.scrollHeight - panel.output.clientHeight,
-      { description: "follow-output to reveal the actual appended log tail" },
-    );
-    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    assert.ok(panel.output.scrollTop > 0);
-    assert.equal(reveal.mock.callCount(), 0);
-    assert.equal(controller.activity.active, false);
+      panel.model.append("\nNew streamed output\n");
+      await window.waitForFrames(
+        () => panel.output.scrollTop === panel.output.scrollHeight - panel.output.clientHeight,
+        { description: "follow-output to reveal the actual appended log tail" },
+      );
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      assert.ok(panel.output.scrollTop > 0);
+      assert.equal(reveal.mock.callCount(), 0);
+      assert.equal(controller.activity.active, false);
 
-    await key("End");
-    const deadline = controller.activity.deadline;
-    panel.model.append("Another streamed output\n");
-    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    assert.deepEqual(globalThis.callArgs(reveal), [[panel.output]]);
-    assert.equal(controller.activity.deadline, deadline);
-  });
+      await key("End");
+      const deadline = controller.activity.deadline;
+      panel.model.append("Another streamed output\n");
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      assert.deepEqual(globalThis.callArgs(reveal), [[panel.output]]);
+      assert.equal(controller.activity.deadline, deadline);
+    },
+  );
 
   for (const command of ["tasks:open-details", "core:confirm"]) {
     it(`reveals the newly visible output once for ${command} without scrolling it`, async (t) => {
@@ -320,19 +357,15 @@ describe("Tasks scrollbar navigation", () => {
   });
 
   for (const gesture of ["Enter", "Space", "click"]) {
-    it(`reveals history once when Back is activated with native ${gesture}`, async (t) => {
+    const test = gesture === "click" ? it : globalThis.itWithDocumentFocus;
+    test(`reveals history once when Back is activated with native ${gesture}`, async (t) => {
       panel.showJob(row().dataset.jobId);
       await window.waitForFrames(
         () => controllers[1].geometry?.visible && controllers[0].geometry?.visible === false,
         { description: "details to settle before activating the native Back button" },
       );
       if (gesture !== "click") {
-        await ipcRenderer.invoke("lumine:window", "focus");
-        await window.waitForFrames(() => document.hasFocus(), {
-          description: "native keyboard input to belong to the spec window",
-        });
-        panel.backButton.focus({ preventScroll: true });
-        assert.equal(document.activeElement, panel.backButton);
+        await focusForKeyboard(panel.backButton);
       }
       const reveal = t.mock.method(lumine.scrollbars, "reveal");
 

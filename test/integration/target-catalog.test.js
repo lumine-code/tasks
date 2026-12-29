@@ -71,6 +71,21 @@ describe("Tasks target catalog and task identity", () => {
     return process.platform === "win32" ? resolved.toLowerCase() : resolved;
   }
 
+  it("resolves document targets only once when switching text tabs", async (t) => {
+    const first = lumine.workspace.getActiveTextEditor();
+    const second = await lumine.workspace.open(path.join(roots[1], "current.txt"));
+    await main.refreshTask;
+    const resolve = t.mock.method(main, "resolveDocumentTargets");
+    lumine.workspace.paneForItem(first).activateItem(first);
+    await main.refreshTask;
+    assert.equal(resolve.mock.callCount(), 1);
+    assert.equal(main.context().editor, first);
+    lumine.workspace.paneForItem(second).activateItem(second);
+    await main.refreshTask;
+    assert.equal(resolve.mock.callCount(), 2);
+    assert.equal(main.context().editor, second);
+  });
+
   it("merges additional configuration files when the setting changes without replacing defaults", async () => {
     configure(roots[0], [command("Check", "default")]);
     const extra = path.join(roots[0], "tasks.json");

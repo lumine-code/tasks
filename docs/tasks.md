@@ -75,7 +75,7 @@ interface TaskService {
   getObserved(filter?: ProviderFilter): Array<{ providerId: string; filePath: string }>;
   clearObserved(filter?: ProviderFilter): void;
   onDidStartJob(callback: (job: Job) => void): Disposable;
-  onDidChangeJob(callback: (job: Job) => void): Disposable;
+  onDidChangeJob(callback: (job: Job) => void, options?: { includeOutput?: boolean }): Disposable;
   onDidFinishJob(callback: (job: Job) => void): Disposable;
   onDidChangeTargets(callback: (change: { targets: Target[] }) => void): Disposable;
   onDidChangeArtifactTargets(
@@ -288,6 +288,8 @@ Tasks holds reservations until the compiler tree and any running preparation, re
 A provider can implement `getCommandOutputLocks` to recognize configured project commands that call the same compiler and return the same reservations. File operations such as cleaning can call `withOutputLocks` with the same paths. A caller's abort signal, Tasks teardown or a window unload attempt cancels a waiting reservation. The callback runs with the reservations held and owns any cancellation of its own work after acquisition.
 
 The task log records the trigger, compiler and renderer PIDs, source, working directory, timestamps and any declared output location. Set `traceProcess` in the plan to record these details in the task log and developer console for any task. A provider whose compiler reports metadata at launch can request `captureOutputPrefix`. Tasks passes the first 16,384 characters from standard output as `stdoutPrefix` to result collection, independently of the retained log tail.
+
+`onDidChangeJob` includes output writes by default. Pass `{ includeOutput: false }` for views that only need changes to the execution state or controls. The first output into an empty log and the first truncation still notify those views because they change the available actions or summary.
 
 Document commands save the requested source before calling `run` when root discovery depends on its contents. The Tasks target command applies Save Before Running before resolving the source. Provider preparation saves any additional canonical source editor required by the compiler and checks its abort signal after asynchronous saves. This keeps synchronous job identity tied to the actual document root.
 

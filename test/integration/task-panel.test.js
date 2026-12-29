@@ -151,6 +151,45 @@ describe("Tasks execution history and details", () => {
       ],
     );
   });
+
+  it("updates rerun availability without rebuilding execution history when targets change", (t) => {
+    const definition = target("Compile");
+    const job = addJob(t, definition, "passed");
+    openPanel();
+    const render = t.mock.method(panel, "jobRow");
+    target("Other");
+    panel.selectJob(job);
+    assert.equal(panel.rerunButton.disabled, false);
+    targets = [];
+    events.emit("targets");
+    assert.equal(panel.rerunButton.disabled, true);
+    assert.equal(render.mock.callCount(), 0);
+  });
+
+  it("updates only active durations on a normal tick and pauses behind a closed dock", (t) => {
+    t.mock.timers.enable({ apis: ["Date", "setInterval"], now: 100000 });
+    const definition = target("Compile");
+    addJob(t, definition, "passed");
+    const job = addJob(t, definition, "running", "", Date.now());
+    globalThis.attachToDOM(lumine.workspace.getElement());
+    panel = new TasksPanel(manager, actions);
+    panel.show();
+    const dock = lumine.workspace.paneContainerForItem(panel);
+    const duration = panel.rows.get(job.id).duration;
+    const render = t.mock.method(panel, "jobRow");
+    t.mock.timers.tick(1000);
+    assert.equal(duration.textContent, "1.0 s");
+    assert.equal(render.mock.callCount(), 0);
+
+    dock.hide();
+    t.mock.timers.tick(2000);
+    assert.equal(duration.textContent, "1.0 s");
+    assert.equal(panel.timer, null);
+    dock.show();
+    assert.equal(duration.textContent, "3.0 s");
+    t.mock.timers.tick(1000);
+    assert.equal(duration.textContent, "4.0 s");
+  });
   it("sorts every visible column in both directions with accessible indicators", (t) => {
     const first = addJob(t, target("Zulu"), "passed", "", 1000);
     const second = addJob(t, target("Alpha"), "failed", "", 2000);
@@ -531,7 +570,9 @@ describe("Tasks execution history and details", () => {
     panel.statusFilters.get("failed").click();
     assert.equal(panel.clearListButton.disabled, false);
     assert.equal(lumine.commands.canDispatch(panel.element, "tasks:clear-list"), true);
+    const sort = t.mock.method(panel, "sortedJobs");
     panel.clearListButton.click();
+    assert.equal(sort.mock.callCount(), 1);
     assert.deepEqual(
       globalThis.callArgs(manager.removeLog).map(([id]) => id),
       complete.map((job) => job.id),
@@ -884,12 +925,35 @@ describe("Tasks execution history and details", () => {
     row.sourceLink.dispatchEvent(down);
     assert.equal(down.defaultPrevented, true);
     row.sourceLink.dispatchEvent(new MouseEvent("mouseup", { button: 1, bubbles: true }));
+    row.sourceLink.dispatchEvent(new MouseEvent("auxclick", { button: 1, bubbles: true }));
     row.element.dispatchEvent(new MouseEvent("click", { button: 1, bubbles: true }));
     assert.deepEqual(globalThis.callArgs(manager.removeLog), [[first.id]]);
     assert.deepEqual(rowIds(), [second.id]);
     assert.equal(panel.mode, "list");
     assert.equal(actions.runTarget.mock.callCount(), 0);
     assert.equal(first.stop.mock.callCount(), 0);
+  });
+
+  it("keeps logs when a middle-button pan ends over a different execution", (t) => {
+    const definition = target("Compile");
+    const first = addJob(t, definition, "failed");
+    const second = addJob(t, definition, "passed");
+    const running = addJob(t, definition);
+    openPanel();
+    const row = (job) => panel.rows.get(job.id).element;
+    const middle = (target, type) =>
+      target.dispatchEvent(new MouseEvent(type, { button: 1, bubbles: true, cancelable: true }));
+    middle(row(first), "mouseup");
+    middle(row(first), "mousedown");
+    middle(row(second), "mouseup");
+    middle(panel.list, "auxclick");
+    middle(row(running), "mousedown");
+    running.state = "passed";
+    events.emit("change", running);
+    middle(row(running), "mouseup");
+    middle(row(running), "auxclick");
+    assert.equal(manager.removeLog.mock.callCount(), 0);
+    assert.deepEqual(rowIds(), [running.id, second.id, first.id]);
   });
 
   for (const state of ["preparing", "running", "collecting"])

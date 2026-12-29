@@ -101,6 +101,40 @@ describe("Shared build tasks", () => {
     assert.equal(job.stdout, "");
   });
 
+  it("reports first output and truncation in order to state-only observers", async () => {
+    const job = await started();
+    job.log.clear();
+    lumine.config.set("tasks.maxOutputCharacters", 1000);
+    const changes = [];
+    const listen = (name, options) =>
+      manager.onDidChangeJob((value) => {
+        assert.equal(value, job);
+        changes.push(name);
+      }, options);
+    const all = listen("all");
+    const states = listen("state", { includeOutput: false });
+    const latest = listen("latest", { includeOutput: true });
+    try {
+      const write = (value) => {
+        children[0].stdout.write(Buffer.from(value));
+        return changes.splice(0);
+      };
+      assert.deepEqual(write("a"), ["all", "state", "latest"]);
+      assert.deepEqual(write("b"), ["all", "latest"]);
+      assert.deepEqual(write("c".repeat(1000)), ["all", "state", "latest"]);
+      assert.equal(job.outputTruncated, true);
+      assert.deepEqual(write("d"), ["all", "latest"]);
+      states.dispose();
+      job.log.clear();
+      assert.deepEqual(write("e"), ["all", "latest"]);
+    } finally {
+      for (const listener of [all, states, latest]) listener.dispose();
+      lumine.config.unset("tasks.maxOutputCharacters");
+      children[0].emit("close", 0, null);
+      await job.completion;
+    }
+  });
+
   it("keeps diagnostics of other documents when one task starts again", async () => {
     provider.collectResult = ({ filePath }) => ({
       diagnostics: [
