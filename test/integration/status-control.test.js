@@ -100,12 +100,43 @@ describe("Shared Tasks status control", () => {
     panel.show();
     assert.equal(panel.output.textContent, job.log.getText());
     assert.ok(panel.output.textContent.endsWith("more\n".repeat(50)));
+    assert.equal(refresh.mock.callCount(), 0);
 
     job.process.emit("close", 0, null);
     await job.completion;
     assert.equal(panel.element.dataset.state, "passed");
     assert.ok(refresh.mock.callCount() > 0);
     assert.ok(reports.mock.callCount() > 0);
+  });
+
+  it("leaves status and history alone when switching dock tabs or document targets", async (t) => {
+    await main.refreshTask;
+    const panel = main.ensurePanel();
+    panel.show();
+    const pane = lumine.workspace.paneForItem(panel);
+    const dock = lumine.workspace.getBottomDock();
+    const other = {
+      element: document.createElement("div"),
+      getTitle: () => "Other",
+      getAllowedLocations: () => ["bottom"],
+    };
+    pane.addItem(other);
+    try {
+      const status = t.mock.method(main, "updateStatus");
+      const history = t.mock.method(panel, "refreshJobs");
+      pane.activateItem(other);
+      dock.hide();
+      dock.show();
+      pane.activateItem(panel);
+      assert.equal(main.isTasksPanelVisible(), true);
+      const invalidate = t.mock.method(lumine.commands, "invalidateAvailability");
+      main.manager.setTargets([{ id: "fixture:build", name: "Build" }]);
+      assert.equal(invalidate.mock.callCount(), 1);
+      assert.equal(status.mock.callCount(), 0);
+      assert.equal(history.mock.callCount(), 0);
+    } finally {
+      await pane.destroyItem(other, true);
+    }
   });
 
   it("owns one themed tools icon across multiple document providers", () => {

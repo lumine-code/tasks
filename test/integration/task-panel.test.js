@@ -189,6 +189,62 @@ describe("Tasks execution history and details", () => {
     assert.equal(duration.textContent, "3.0 s");
     t.mock.timers.tick(1000);
     assert.equal(duration.textContent, "4.0 s");
+    assert.equal(render.mock.callCount(), 0);
+  });
+
+  it("keeps a clean history on return and applies hidden changes on the next reveal", (t) => {
+    const definition = target("Compile");
+    for (let i = 0; i < 30; i++) addJob(t, definition, "passed");
+    globalThis.attachToDOM(lumine.workspace.getElement());
+    panel = new TasksPanel(manager, actions);
+    panel.show();
+    panel.list.style.cssText = "display:block;height:100px;overflow:auto";
+    panel.list.scrollTop = 120;
+    const scrollTop = panel.list.scrollTop;
+    assert.ok(scrollTop > 0);
+    const pane = lumine.workspace.paneForItem(panel);
+    const other = {
+      element: document.createElement("div"),
+      getTitle: () => "Other",
+      getAllowedLocations: () => ["bottom"],
+    };
+    pane.addItem(other);
+    const original = rowIds();
+    const lastRow = panel.list.lastElementChild;
+    const sort = t.mock.method(panel, "sortedJobs");
+    const update = t.mock.method(panel, "update");
+    pane.activateItem(other);
+    pane.activateItem(panel);
+    assert.equal(panel.list.scrollTop, scrollTop);
+    assert.equal(sort.mock.callCount(), 0);
+    assert.equal(update.mock.callCount(), 0);
+
+    pane.activateItem(other);
+    const failed = addJob(t, definition, "failed");
+    const passed = addJob(t, definition, "passed");
+    assert.deepEqual(rowIds(), original);
+    pane.activateItem(panel);
+    assert.deepEqual(rowIds(), [passed.id, failed.id, ...original]);
+    assert.ok(panel.list.lastElementChild === lastRow, "retained the original execution row");
+    assert.equal(sort.mock.callCount(), 1);
+    assert.equal(update.mock.callCount(), 1);
+  });
+
+  it("resorts elapsed durations immediately on reveal", (t) => {
+    t.mock.timers.enable({ apis: ["Date", "setInterval"], now: 100000 });
+    const definition = target("Compile");
+    const done = addJob(t, definition, "passed");
+    const running = addJob(t, definition, "running", "", Date.now());
+    globalThis.attachToDOM(lumine.workspace.getElement());
+    panel = new TasksPanel(manager, actions);
+    panel.show();
+    panel.setSort("duration");
+    assert.deepEqual(rowIds(), [running.id, done.id]);
+    panel.hide();
+    t.mock.timers.tick(2000);
+    assert.deepEqual(rowIds(), [running.id, done.id]);
+    panel.show();
+    assert.deepEqual(rowIds(), [done.id, running.id]);
   });
   it("sorts every visible column in both directions with accessible indicators", (t) => {
     const first = addJob(t, target("Zulu"), "passed", "", 1000);
