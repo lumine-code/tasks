@@ -306,37 +306,100 @@ describe("Shared Tasks status control", () => {
     assert.equal(main.statusObservedCount.hidden, true);
   });
 
-  it("pulses at most once and keeps the running indicator until the last job finishes", async () => {
+  it("pulses the tools icon without underlining the tile until the last job finishes", async () => {
     provider("first");
     provider("second");
     const tile = main.statusElement;
     const icon = main.statusIcon;
+    tile.style.setProperty("--text-color-warning", "rgb(140, 70, 5)");
     const idle = getComputedStyle(tile).boxShadow;
     const color = getComputedStyle(icon).color;
     const first = main.manager.run({ providerId: "first", filePath: source });
-    const active = getComputedStyle(tile).boxShadow;
-    assert.notEqual(active, idle);
-    assert.equal(getComputedStyle(icon).color, color);
+    assert.equal(getComputedStyle(tile).boxShadow, idle);
     const style = getComputedStyle(icon);
     if (
       matchMedia("(prefers-reduced-motion: reduce)").matches ||
       tile.closest(".disable-animations")
     ) {
       assert.equal(style.animationName, "none");
+      assert.equal(style.color, "rgb(140, 70, 5)");
     } else {
+      assert.equal(style.color, color);
       assert.equal(style.animationName, "tasks-status-pulse");
-      assert.equal(style.animationIterationCount, "1");
+      assert.equal(style.animationIterationCount, "infinite");
+      const pulse = icon.getAnimations().find((a) => a.animationName === "tasks-status-pulse");
+      assert.ok(pulse);
+      assert.equal(pulse.effect.getTiming().duration, 1600);
+      pulse.pause();
+      for (const [ms, opacity] of [
+        [0, 1],
+        [400, 0.7],
+        [800, 0.4],
+        [1200, 0.7],
+        [1600, 1],
+      ]) {
+        // Sample inside the first 33 ms step. A fractional timeline can
+        // resolve the exact keyframe boundary to the preceding step.
+        pulse.currentTime = ms + 16;
+        const actual = Number(style.opacity);
+        assert.ok(Math.abs(actual - opacity) < 0.01, `opacity ${actual} near ${ms} ms`);
+      }
+      pulse.play();
+      const bar = tile.parentElement;
+      bar.classList.add("disable-animations");
+      try {
+        assert.equal(style.animationName, "none");
+        assert.equal(style.color, "rgb(140, 70, 5)");
+      } finally {
+        bar.classList.remove("disable-animations");
+      }
     }
     const second = main.manager.run({ providerId: "second", filePath: source });
     await Promise.all([started(first), started(second)]);
     first.process.emit("close", 1, null);
     await first.completion;
-    assert.equal(getComputedStyle(tile).boxShadow, active);
+    assert.equal(tile.dataset.running, "true");
+    assert.equal(getComputedStyle(tile).boxShadow, idle);
     second.process.emit("close", 0, null);
     await second.completion;
     assert.equal(getComputedStyle(icon).animationName, "none");
     assert.equal(getComputedStyle(tile).boxShadow, idle);
   });
+
+  globalThis.itWithDocumentFocus(
+    "pauses the running icon only for input in the focused editor",
+    async () => {
+      provider("compiler");
+      const tile = main.statusElement;
+      const icon = main.statusIcon;
+      const job = main.manager.run({ providerId: "compiler", filePath: source });
+      await started(job);
+      const layer = document.createElement("div");
+      layer.className = "cursors";
+      const input = layer.appendChild(document.createElement("input"));
+      input.className = "hidden-input";
+      globalThis.attachToDOM(layer);
+      input.focus();
+      assert.ok(input.matches(":focus"), "the editor input has focus");
+      const style = getComputedStyle(icon);
+      if (
+        matchMedia("(prefers-reduced-motion: reduce)").matches ||
+        tile.closest(".disable-animations")
+      ) {
+        assert.equal(style.animationName, "none");
+      } else {
+        const pulse = icon.getAnimations().find((a) => a.animationName === "tasks-status-pulse");
+        assert.equal(style.animationPlayState, "paused");
+        layer.classList.add("is-blinking");
+        assert.equal(style.animationPlayState, "running");
+        layer.classList.remove("is-blinking");
+        assert.equal(style.animationPlayState, "paused");
+        assert.ok(icon.getAnimations().includes(pulse), "resume the same pulse");
+      }
+      job.process.emit("close", 0, null);
+      await job.completion;
+    },
+  );
 
   it("acknowledges all new logs when the history list opens and keeps retained failures neutral afterwards", async () => {
     provider("first");
