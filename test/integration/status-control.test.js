@@ -306,6 +306,38 @@ describe("Shared Tasks status control", () => {
     assert.equal(main.statusObservedCount.hidden, true);
   });
 
+  it("pulses at most once and keeps the running indicator until the last job finishes", async () => {
+    provider("first");
+    provider("second");
+    const tile = main.statusElement;
+    const icon = main.statusIcon;
+    const idle = getComputedStyle(tile).boxShadow;
+    const color = getComputedStyle(icon).color;
+    const first = main.manager.run({ providerId: "first", filePath: source });
+    const active = getComputedStyle(tile).boxShadow;
+    assert.notEqual(active, idle);
+    assert.equal(getComputedStyle(icon).color, color);
+    const style = getComputedStyle(icon);
+    if (
+      matchMedia("(prefers-reduced-motion: reduce)").matches ||
+      tile.closest(".disable-animations")
+    ) {
+      assert.equal(style.animationName, "none");
+    } else {
+      assert.equal(style.animationName, "tasks-status-pulse");
+      assert.equal(style.animationIterationCount, "1");
+    }
+    const second = main.manager.run({ providerId: "second", filePath: source });
+    await Promise.all([started(first), started(second)]);
+    first.process.emit("close", 1, null);
+    await first.completion;
+    assert.equal(getComputedStyle(tile).boxShadow, active);
+    second.process.emit("close", 0, null);
+    await second.completion;
+    assert.equal(getComputedStyle(icon).animationName, "none");
+    assert.equal(getComputedStyle(tile).boxShadow, idle);
+  });
+
   it("acknowledges all new logs when the history list opens and keeps retained failures neutral afterwards", async () => {
     provider("first");
     const iconColor = getComputedStyle(main.statusIcon).color;
