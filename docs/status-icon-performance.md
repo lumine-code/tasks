@@ -2,7 +2,7 @@
 
 The running tools icon pulses from full opacity to 40% and back over 1.6 seconds. Each of the eight 200 ms segments has six steps. Smaller opacity changes near the endpoints ease the direction change. The icon uses the existing running state and CSS. It needs no script, timer or new editor service.
 
-The focused editor removes `.is-blinking` from its cursor layer during typing and cursor movement. The pulse pauses while that layer contains the focused input. When blinking resumes after 500 ms of inactivity, the icon continues from the same point. An inactive window also pauses motion. Reduced motion uses a steady warning color.
+The focused editor marks the document body with `data-lumine-input-active` while the caret is steady during typing and cursor movement. The pulse pauses for that interval. When blinking resumes after 500 ms of inactivity, the icon continues from the same point. An inactive window also pauses motion. Reduced motion uses a steady warning color.
 
 ## Isolated comparison
 
@@ -19,7 +19,7 @@ Each variant ran in four fresh windows with two Python files and 24 keys per vis
 
 The original pulse added most of its delay after the edited row was ready. A separate CSS-only trial with 15 steps per half-second but no input pause still gave 15.06 ms median and 24.25 ms p95, compared with 12.37 and 19.57 ms for its static control. A registered custom property sampled at 30 Hz still triggered about 165 style updates per second in the idle trace.
 
-## Final CSS
+## Earlier CSS measurements
 
 Measure on a disposable profile with the status bar visible. Compare an idle tools tile carrying `data-running="true"` against the same tile with its animation disabled. Keep geometry probes outside timed input. In a separate idle trace count renderer `DrawFrame` events, then sample the icon's opacity over a complete cycle. The original loop drew about 165 frames per second. The new CSS drew 30, with no layout or paint events during that 1.5 s sample. A static tile drew none.
 

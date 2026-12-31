@@ -394,8 +394,7 @@
     /* Six steps per 200 ms segment keep the eased pulse near 30 Hz. */
     animation: tasks-status-pulse 1.6s steps(6) infinite;
 
-    /* The focused editor already suspends blinking during input. */
-    body:is(.is-blurred, :has(.cursors:not(.is-blinking) > .hidden-input:focus)) & {
+    body:is(.is-blurred, [data-lumine-input-active]) & {
       animation-play-state: paused;
     }
   }

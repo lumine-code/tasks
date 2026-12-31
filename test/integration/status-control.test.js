@@ -368,18 +368,20 @@ describe("Shared Tasks status control", () => {
 
   globalThis.itWithDocumentFocus(
     "pauses the running icon only for input in the focused editor",
-    async () => {
+    async (t) => {
       provider("compiler");
       const tile = main.statusElement;
       const icon = main.statusIcon;
       const job = main.manager.run({ providerId: "compiler", filePath: source });
       await started(job);
-      const layer = document.createElement("div");
-      layer.className = "cursors";
-      const input = layer.appendChild(document.createElement("input"));
-      input.className = "hidden-input";
-      globalThis.attachToDOM(layer);
-      input.focus();
+      const editor = lumine.workspace.buildTextEditor();
+      t.after(() => editor.destroy());
+      editor.setText("input");
+      const element = editor.getElement();
+      element.style.cssText = "position:fixed;inset:0;width:400px;height:200px";
+      globalThis.attachToDOM(element);
+      element.focus();
+      const input = element.querySelector(".hidden-input");
       assert.ok(input.matches(":focus"), "the editor input has focus");
       const style = getComputedStyle(icon);
       if (
@@ -390,9 +392,10 @@ describe("Shared Tasks status control", () => {
       } else {
         const pulse = icon.getAnimations().find((a) => a.animationName === "tasks-status-pulse");
         assert.equal(style.animationPlayState, "paused");
-        layer.classList.add("is-blinking");
+        await globalThis.waitForFrames(() => element.querySelector(".cursors.is-blinking"));
         assert.equal(style.animationPlayState, "running");
-        layer.classList.remove("is-blinking");
+        editor.setCursorBufferPosition([0, 2]);
+        await globalThis.waitForFrames(() => element.querySelector(".cursors:not(.is-blinking)"));
         assert.equal(style.animationPlayState, "paused");
         assert.ok(icon.getAnimations().includes(pulse), "resume the same pulse");
       }
