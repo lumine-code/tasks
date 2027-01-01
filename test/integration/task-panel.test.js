@@ -655,6 +655,208 @@ describe("Tasks execution history and details", () => {
     assert.equal(panel.clearListButton.disabled, true);
     assert.equal(panel.runButton.disabled, false);
   });
+  it("refreshes the same source-sorted history without rebuilding cells or resolving paths in each comparison", (t) => {
+    const defs = ["Compile", "Lint", "Build", "Check"].map((name) => target(name));
+    for (let i = 0; i < 80; i++) addJob(t, defs[(i * 3) % 4], "passed");
+    const pathFor = t.mock.method(lumine.project, "relativizePath", (file) => [
+      "",
+      path.basename(file),
+    ]);
+    openPanel();
+    panel.setSort("source");
+    pathFor.mock.resetCalls();
+    const observer = new MutationObserver(() => {});
+    observer.observe(panel.list, {
+      subtree: true,
+      attributes: true,
+      childList: true,
+      characterData: true,
+    });
+    try {
+      const latest = jobs.at(-1),
+        first = panel.rows.get(latest.id);
+      first.sourceLink.focus();
+      observer.takeRecords();
+      panel.refreshJobs();
+      assert.equal(pathFor.mock.callCount(), defs.length);
+      assert.equal(
+        observer.takeRecords().length,
+        0,
+        "unchanged rows must not rewrite text or attributes",
+      );
+      assert.ok(document.activeElement === first.sourceLink);
+      latest.state = "failed";
+      const names = [...panel.rows.values()].map((row) => row.name.firstChild);
+      panel.refreshJobs();
+      assert.ok([...panel.rows.values()].every((row, i) => row.name.firstChild === names[i]));
+      assert.equal(first.state.textContent, "Failed");
+      assert.equal(first.element.dataset.state, "failed");
+      assert.ok(first.element.getAttribute("aria-label").includes("Failed"));
+      pathFor.mock.mockImplementation((file) => ["", path.join("nested", path.basename(file))]);
+      panel.refreshJobs();
+      assert.equal(
+        first.sourceLink.textContent,
+        path.join("nested", path.basename(latest.filePath)),
+      );
+      assert.ok(document.activeElement === first.sourceLink);
+    } finally {
+      observer.disconnect();
+    }
+  });
+
+  it("keeps a removed history row and its former source link inert after an ID is reused", (t) => {
+    const job = addJob(t, target("Original"), "passed");
+    openPanel();
+    const retired = panel.rows.get(job.id);
+    const open = t.mock.method(lumine.workspace, "open", async () => {});
+    jobs.splice(jobs.indexOf(job), 1);
+    job.log.destroy();
+    const newer = addJob(t, target("Latest"), "passed");
+    newer.id = job.id;
+    panel.refreshJobs();
+    retired.sourceLink.click();
+    retired.element.click();
+    assert.equal(open.mock.callCount(), 0);
+    assert.equal(panel.mode, "list");
+    const live = panel.rows.get(newer.id);
+    assert.ok(live !== retired);
+    assert.equal(panel.rows.size, 1);
+    live.sourceLink.click();
+    assert.equal(open.mock.callCount(), 1);
+    live.element.click();
+    assert.ok(panel.selectedJob === newer);
+  });
+
+  it("keeps command focus in history when the current source link is removed", (t) => {
+    const record = addJob(t, target("Before"), "passed");
+    openPanel();
+    const row = panel.rows.get(record.id);
+    row.sourceLink.focus();
+    assert.ok(row.sourceLink === document.activeElement);
+    const label = row.sourceLink.textContent;
+    record.source = label;
+    record.filePath = null;
+    events.emit("change", record);
+    assert.equal(row.source.textContent, label);
+    assert.ok(!row.sourceLink.isConnected);
+    assert.ok(
+      document.activeElement === row.element,
+      "detaching the focused link must leave the row active",
+    );
+  });
+
+  function sizeList() {
+    stylesheet = document.createElement("style");
+    stylesheet.textContent = fs.readFileSync(
+      path.join(__dirname, "../..", "styles", "main.css"),
+      "utf8",
+    );
+    document.head.append(stylesheet);
+    panel.element.style.cssText = "height:200px;width:810px";
+    assert.ok(panel.list.clientHeight > 0 && panel.list.scrollHeight > panel.list.clientHeight * 4);
+  }
+
+  it("keeps the last execution reachable when the theme changes row height", async (t) => {
+    const definition = target("Build");
+    for (let i = 0; i < 180; i++) addJob(t, definition, "passed");
+    openPanel();
+    sizeList();
+    const port = panel.list;
+    for (const height of [42, 28, 36]) {
+      port.style.setProperty("--data-table-row-height", height + "px");
+      await new Promise(requestAnimationFrame);
+      port.scrollTop = port.scrollHeight;
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+      const last = port.lastElementChild.getBoundingClientRect();
+      assert.equal(last.height, height);
+      assert.ok(
+        Math.abs(port.scrollHeight - height * jobs.length) <= 1,
+        "offscreen rows retained a previous height",
+      );
+      assert.ok(
+        Math.abs(last.bottom - port.getBoundingClientRect().bottom) <= 1,
+        "unreachable last row",
+      );
+      port.scrollTop = 0;
+      await new Promise(requestAnimationFrame);
+    }
+  });
+
+  it("keeps the scrolled history still while sorting a focused row, including after layout", async (t) => {
+    const defs = Array.from({ length: 13 }, (_, i) => target("Build " + i));
+    for (let i = 0; i < 180; i++) addJob(t, defs[(i * 7) % 13], "passed");
+    openPanel();
+    sizeList();
+    const port = panel.list;
+    const frame = () => new Promise(requestAnimationFrame);
+    await frame();
+    const height = port.scrollHeight;
+    port.scrollTop = 515;
+    await frame();
+    const top = port.scrollTop;
+    assert.ok(top > 100);
+    for (const order of ["source", "source", "started"]) {
+      const offset = port.getBoundingClientRect().top;
+      const row = [...port.children].find((r) => r.getBoundingClientRect().top >= offset + 25);
+      assert.ok(row);
+      const current = order === "started" ? row.querySelector("a") : row;
+      current.focus({ preventScroll: true });
+      panel.setSort(order);
+      await frame();
+      await frame();
+      assert.equal(port.scrollTop, top, order + " moved the viewport");
+      assert.ok(current === document.activeElement, "lost the active row or link");
+      assert.ok(Math.abs(port.scrollHeight - height) <= 1);
+      const target = port.getBoundingClientRect();
+      assert.ok(port.querySelector(".tasks-run-row"));
+      assert.ok(
+        [...port.children].some((r) => {
+          const box = r.getBoundingClientRect();
+          return box.top >= target.top && box.bottom <= target.bottom;
+        }),
+      );
+    }
+    const last = port.lastElementChild;
+    last.focus({ preventScroll: true });
+    panel.moveFocus(1);
+    await frame();
+    const bounds = port.getBoundingClientRect();
+    assert.ok(last === document.activeElement);
+    assert.ok(last.getBoundingClientRect().bottom <= bounds.bottom + 1);
+    assert.ok(port.scrollTop > top);
+  });
+
+  it("does not keep removed details when another execution receives the same ID", (t) => {
+    const prior = addJob(t, target("Original"), "passed");
+    openPanel();
+    panel.showJob(prior.id);
+    jobs.splice(jobs.indexOf(prior), 1);
+    const next = addJob(t, target("Next"), "passed");
+    next.id = prior.id;
+    panel.refreshJobs();
+    assert.equal(panel.mode, "list");
+    assert.equal(panel.getSelectedJob(), null);
+    assert.equal(panel.output.textContent, "");
+    prior.log.destroy();
+    panel.rows.get(next.id).element.click();
+    assert.ok(panel.getSelectedJob() === next);
+    assert.ok(panel.output.textContent.includes("Next"));
+  });
+
+  it("keeps an explicit focus change made while filtering away the active link", (t) => {
+    const first = addJob(t, target("First"), "passed");
+    addJob(t, target("Other"), "failed");
+    openPanel();
+    const input = document.createElement("input");
+    globalThis.attachToDOM(input);
+    const link = panel.rows.get(first.id).sourceLink;
+    link.focus();
+    link.addEventListener("blur", () => input.focus(), { once: true });
+    panel.setStatusVisible("passed", false);
+    assert.ok(document.activeElement === input, "a more recent choice was replaced");
+  });
+
   it("preserves list focus and execution rows through state and output updates", (t) => {
     const definition = target("Compile");
     const first = addJob(t, definition, "preparing", "");

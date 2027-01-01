@@ -245,9 +245,13 @@
   overflow-x: hidden;
   overflow-y: auto;
   overflow-anchor: none;
+  background-color: rgb(from var(--tool-panel-background-color) r g b / round(down, alpha, 1));
 }
 
 .tasks-panel .tasks-run-row {
+  /* The compact grid uses the same fixed height for all single-line cells. */
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto var(--data-table-row-height);
   --tasks-state-color: var(--text-color-subtle);
 }
 
